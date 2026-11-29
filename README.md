@@ -1,0 +1,136 @@
+# effect-ui-three
+
+A three.js host and vocabulary for [Effect UI](https://github.com/Effect-TS/ui).
+You write a scene graph as Effect UI components, the way Threlte does for
+Svelte and React Three Fiber does for React:
+
+```ts
+const Spinners = Three.component({
+  name: "Spinners",
+  props: SpinnersProps,
+  model: SpinnersModel,
+  message: SpinnersMessage,
+  events: SpinnersEvents
+}).make({
+  // ...
+  view: (h, model) =>
+    h.group(
+      h.ambientLight.set({ intensity: 0.4 }),
+      ...cubes.map((id) =>
+        h.mesh
+          .key(String(id))
+          .set({ position: [id * 1.6, 0, 0] })
+          .on("click", SpinnersMessage.ClickedCube({ id }))
+          .onMount(Spin({ speed: h.props.speed }))
+          .children(
+            h.boxGeometry.args(1, 1, 1),
+            h.meshStandardMaterial.set({ color: colorOf(model, id) })
+          )
+      )
+    )
+})
+```
+
+**Status: experimental.** It builds only on `@effect/ui`'s public
+`Renderer.Host` contract. The plan is to develop it here and upstream it into
+Effect UI once it is ready, in coordination with the Effect team.
+
+## Try it
+
+`@effect/ui` is not on npm yet, so it comes from a
+[pkg.pr.new](https://pkg.pr.new/~/Effect-TS/ui) snapshot.
+
+```sh
+pnpm install
+```
+
+Run the example app, an HTML page that embeds a three.js scene:
+
+```sh
+pnpm dev
+```
+
+Run the tests:
+
+```sh
+pnpm test --run
+```
+
+Type-check the project:
+
+```sh
+pnpm check
+```
+
+## Layout
+
+| Path                                       | What it is                                                                                                                                                                                                        |
+| ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`src/Three.ts`](src/Three.ts)             | Vocabulary: three.js classes as tags. Props are typed from the instance (`[x, y, z]` for a `Vector3`, a colour string for a `Color`), and pointer events exist only on `Object3D`s. Also the `Three` host service |
+| [`src/ThreeHost.ts`](src/ThreeHost.ts)     | The `Renderer.Host`. It keeps a logical tree beside the scene graph, uses Threlte's prop setters and attach rules, disposes nodes in `commit`, and raycasts events, including hover enter and leave               |
+| [`src/FrameLoop.ts`](src/FrameLoop.ts)     | Per-frame steps outside the Elm loop and on-demand rendering. `FrameLoop.frame` defines a mount that runs a step on its node every frame, like Threlte's `useTask` or React Three Fiber's `useFrame`              |
+| [`src/ThreeRoot.ts`](src/ThreeRoot.ts)     | The bridge root. It keeps the scene's props as its Model and forwards the scene's events out of the tree                                                                                                          |
+| [`src/ThreeCanvas.ts`](src/ThreeCanvas.ts) | Embedding in HTML: a mount on `<canvas>` that starts a second root on the three host, with a WebGL or WebGPU renderer, resizing, pointer input and a `requestAnimationFrame` loop                                 |
+| [`example/`](example)                      | An HTML app that embeds a scene of spinning, clickable cubes                                                                                                                                                      |
+
+## What works
+
+- **The scene graph follows the view.** That includes materials and
+  geometries, which attach as properties of their mesh.
+- **Click and hover work through raycasting.** An event bubbles up the
+  three.js parent chain to the nearest handler.
+- **Re-renders stay cheap.** Re-running a whole view with fresh `[x, y, z]`
+  arrays sends only the props that changed to three.js. No node is
+  recreated.
+- **Removal cleans up.** A removed node leaves the scene and its frame step
+  stops. Its geometry and material are disposed, and closing the Scope
+  empties the scene.
+- **Props are type-checked.** Wrong prop types fail to compile, as do pointer
+  events on a geometry and `makeDefault` on anything but a camera.
+- **WebGL and WebGPU both render.** The host and the scene are the same for
+  both. `ThreeCanvas` loads `three/webgpu` only when it is needed, and reports
+  the backend that draws. Where the browser has no WebGPU, that is a WebGL 2
+  fallback.
+- **Testing needs no GPU.** The host tests run headless in Node. On the HTML
+  side, `HtmlScene` checks the props sent to the canvas with `expectMount` and
+  feeds events back with `mounted`.
+
+## Animation
+
+Continuous animation runs in frame steps, not through `update` and `view`.
+The Model keeps the intent, such as a speed, a target or a selection. Frame
+steps apply the motion directly to the nodes, as `useFrame` does in React
+Three Fiber and `useTask` does in Threlte.
+
+The test `test/FrameCost.test.ts` measures both approaches. It counts CPU
+time in Node, without any GPU work:
+
+| Meshes | Frame step | Message per frame through the Model |
+| ------ | ---------- | ----------------------------------- |
+| 500    | ~0.09 ms   | ~0.55 ms                            |
+| 5,000  | ~0.8 ms    | ~4.5–5.7 ms                         |
+
+Animating through the Model works, and at moderate scale it fits a 16.7 ms
+frame. It costs 5–7× more than a frame step and allocates a full view on
+every frame.
+
+## Open questions for `@effect/ui`
+
+1. **Embedding needs a second root and a bridge.** `Root` cannot take new
+   props, and events leave only through a Command that calls a service. The
+   scene's types are lost at the boundary. The second root has its own query
+   cache and no time travel. A cross-host portal, or a nested mount that
+   accepts props and `onEmit`, would remove `ThreeRoot`.
+2. **`createElement(tag)` gets no props.** Constructor arguments arrive after
+   the node exists. Geometries copy a fresh geometry into the node. Any other
+   class needs a new `key` to be rebuilt.
+3. **Props are compared with `!==`.** Every vector prop reaches `setProp` on
+   every render, so the host dedupes them itself.
+4. **An element takes one mount.** Combining a frame step with controls or a
+   loader on one object needs a wrapper group.
+
+## Credits
+
+The prop setters, dot-path props and attach rules are adapted from
+[Threlte](https://github.com/threlte/threlte), which is MIT-licensed. See
+[LICENSE](LICENSE).

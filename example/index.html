@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Effect UI × three.js</title>
+    <style>
+      body { margin: 0; font-family: system-ui, sans-serif; background: #0b0b10; color: #e4e4e7; }
+      main { display: flex; flex-direction: column; gap: 12px; padding: 24px; max-width: 960px; margin: 0 auto; }
+      canvas { width: 100%; height: 480px; display: block; border-radius: 8px; background: #111; }
+      .row { display: flex; gap: 8px; align-items: center; }
+      button { padding: 6px 12px; border-radius: 6px; border: 0; background: #4f46e5; color: white; cursor: pointer; }
+      button[aria-pressed="true"] { background: #7c3aed; }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>
