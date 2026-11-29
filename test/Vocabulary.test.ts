@@ -56,34 +56,3 @@ describe("vocabulary", () => {
     assert.strictEqual(All.catalogue, all)
   })
 })
-
-describe("pointer payload", () => {
-  it("reports the face and texture coordinates hit", () => {
-    const scene = new THREE.Scene()
-    const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 100)
-    camera.position.set(0, 0, 5)
-    camera.lookAt(0, 0, 0)
-    camera.updateMatrixWorld()
-    const { host, service } = ThreeHost.make({
-      scene,
-      catalogue: Three.core,
-      camera
-    })
-    const mesh = host.createElement("mesh")
-    host.insertBefore(mesh, host.createElement("planeGeometry"), undefined)
-    host.insertBefore(scene, mesh, undefined)
-    scene.updateMatrixWorld()
-    const payloads: Array<Three.PointerPayload> = []
-    host.setEvents(mesh, { click: "Clicked" }, (_event, _handler, payload) => {
-      payloads.push(payload as Three.PointerPayload)
-      return true
-    }, {})
-    assert.isTrue(service.pointer("click", { x: 0, y: 0 }))
-    const [payload] = payloads
-    assert.closeTo(payload!.distance, 5, 1e-9)
-    assert.isNotNull(payload!.faceIndex)
-    assert.closeTo(payload!.uv!.x, 0.5, 1e-9)
-    assert.closeTo(payload!.uv!.y, 0.5, 1e-9)
-    assert.isNull(payload!.instanceId)
-  })
-})

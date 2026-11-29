@@ -18,6 +18,9 @@ const fire = (ms = 16) => Effect.andThen(TestAnimationFrames.fire(ms), settle)
 
 type Step = (h: Three.H<number>) => any
 
+/** Interaction's own step in `FrameLoop.Input`, beside the scene's. */
+const inputSteps = 1
+
 const stage = (steps: ReadonlyArray<Step>) =>
   Three.component({
     name: "Stage",
@@ -130,7 +133,7 @@ describe("runtime", () => {
         yield* settle
         yield* fire(500)
         assert.closeTo(mesh.rotation.y, 2, 1e-9)
-        assert.strictEqual(runtime.loop.stats().steps, 1)
+        assert.strictEqual(runtime.loop.stats().steps, 1 + inputSteps)
       })))
 
     it.effect("fails the component whose step throws", () =>
@@ -152,7 +155,7 @@ describe("runtime", () => {
         assert.strictEqual(root.model(), 0)
         yield* fire()
         assert.isUndefined(root.model())
-        assert.strictEqual(runtime.loop.stats().steps, 0)
+        assert.strictEqual(runtime.loop.stats().steps, inputSteps)
       })))
   })
 

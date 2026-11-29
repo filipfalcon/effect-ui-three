@@ -23,6 +23,7 @@ import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import * as THREE from "three"
 import * as FrameLoop from "./FrameLoop.ts"
+import * as Interaction from "./Interaction.ts"
 import * as Three from "./Three.ts"
 import * as ThreeHost from "./ThreeHost.ts"
 import * as Viewport from "./Viewport.ts"
@@ -38,6 +39,8 @@ export interface Options {
   readonly viewport?: Viewport.ViewportShape | undefined
   /** Where the tree's `Three.emit` goes. */
   readonly emit?: ((event: unknown) => void) | undefined
+  /** Options for pointer input, such as the click distance or a hit filter. */
+  readonly interaction?: Interaction.Options | undefined
 }
 
 export interface RuntimeShape {
@@ -45,6 +48,7 @@ export interface RuntimeShape {
   readonly threeHost: ThreeHost.ThreeHost
   readonly loop: FrameLoop.FrameLoopShape
   readonly viewport: Viewport.ViewportShape
+  readonly interaction: Interaction.InteractionShape
 }
 
 /** The parts of a running runtime, for whatever drives it. */
@@ -79,6 +83,7 @@ export type Services =
   | Three.Three
   | FrameLoop.FrameLoop
   | Viewport.Viewport
+  | Interaction.Interaction
   | Runtime
 
 export const layer = (options: Options): Layer.Layer<Services> =>
@@ -111,11 +116,25 @@ export const layer = (options: Options): Layer.Layer<Services> =>
         (unlisten) => Effect.sync(unlisten)
       )
       yield* Effect.addFinalizer(() => Effect.sync(threeHost.disposeAll))
+      const interaction = yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          Interaction.make({
+            ...options.interaction,
+            scene,
+            camera: threeHost.service.camera,
+            events: threeHost.events,
+            loop,
+            viewport
+          })
+        ),
+        (interaction) => Effect.sync(interaction.close)
+      )
       return Context.make(Renderer.Renderer, { host: threeHost.host }).pipe(
         Context.add(Three.Three, threeHost.service),
         Context.add(FrameLoop.FrameLoop, loop),
         Context.add(Viewport.Viewport, viewport),
-        Context.add(Runtime, { scene, threeHost, loop, viewport })
+        Context.add(Interaction.Interaction, interaction),
+        Context.add(Runtime, { scene, threeHost, loop, viewport, interaction })
       )
     })
   )

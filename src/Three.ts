@@ -198,43 +198,109 @@ export type AttachPath =
 // events
 // ---------------------------------------------------------------------------
 
-/** What a pointer event reports. Plain data, so it logs and replays as is. */
-export interface PointerPayload {
+export interface Vec2 {
+  readonly x: number
+  readonly y: number
+}
+
+export interface Vec3 {
+  readonly x: number
+  readonly y: number
+  readonly z: number
+}
+
+/** A ray in world space. */
+export interface Ray {
+  readonly origin: Vec3
+  readonly direction: Vec3
+}
+
+/** Where a pointer's ray hit an object. */
+export interface Hit {
   /** Where the ray hit, in world space. */
-  readonly point: {
-    readonly x: number
-    readonly y: number
-    readonly z: number
-  }
+  readonly point: Vec3
   readonly distance: number
-  /** The `name` of the object hit, which may be a descendant. */
-  readonly object: string
+  /** The face's normal in world space, when a face was hit. */
+  readonly normal: Vec3 | null
   /** The texture coordinates at the hit, if the geometry has them. */
-  readonly uv: { readonly x: number; readonly y: number } | null
+  readonly uv: Vec2 | null
   /** The index of the face hit, for a mesh. */
   readonly faceIndex: number | null
   /** The index of the instance hit, for an `InstancedMesh`. */
   readonly instanceId: number | null
+  /** The `name` of the object hit, which may be a descendant of the element. */
+  readonly object: string
+}
+
+export type PointerType = "mouse" | "touch" | "pen" | ""
+
+/**
+ * What every pointer event reports, with the field names `Html` uses.
+ * Payloads are plain data, so they log and replay as they are; which object
+ * was hit is known to the handler that was put on it.
+ */
+export interface PointerInfo {
+  readonly pointerId: number
+  readonly pointerType: PointerType
+  /** The button that changed: 0 main, 1 middle, 2 secondary. */
+  readonly button: number
+  /** The buttons held, as a bit mask. */
+  readonly buttons: number
+  readonly shift: boolean
+  readonly ctrl: boolean
+  readonly alt: boolean
+  readonly meta: boolean
+  /** Where the pointer is, in normalized device coordinates. */
+  readonly ndc: Vec2
+  /** The pointer's ray, to project a drag onto a plane. */
+  readonly ray: Ray
+}
+
+/** An event on the object the pointer is over. */
+export interface PointerPayload extends PointerInfo {
+  readonly hit: Hit
+}
+
+/**
+ * An event that may come while the pointer is over nothing: a move or up
+ * during a drag the element captured, or a leave.
+ */
+export interface PointerMovePayload extends PointerInfo {
+  readonly hit: Hit | null
+}
+
+export interface WheelPayload extends PointerPayload {
+  readonly deltaX: number
+  readonly deltaY: number
+  readonly deltaZ: number
 }
 
 export interface PointerEvents {
+  /** A press and release on the element without moving further than a few pixels. */
   readonly click: PointerPayload
+  readonly dblclick: PointerPayload
+  readonly contextmenu: PointerPayload
+  /** Handling it captures the pointer: moves and the release come here until then. */
   readonly pointerdown: PointerPayload
-  readonly pointerup: PointerPayload
-  readonly pointermove: PointerPayload
+  readonly pointerup: PointerMovePayload
+  readonly pointermove: PointerMovePayload
   readonly pointerenter: PointerPayload
-  readonly pointerleave: PointerPayload
+  readonly pointerleave: PointerMovePayload
+  readonly wheel: WheelPayload
 }
 
 export type PointerEventName = keyof PointerEvents
 
 export const pointerEvents: ReadonlyArray<PointerEventName> = [
   "click",
+  "dblclick",
+  "contextmenu",
   "pointerdown",
   "pointerup",
   "pointermove",
   "pointerenter",
-  "pointerleave"
+  "pointerleave",
+  "wheel"
 ]
 
 /** Only objects in the scene graph can be hit, so only they take pointer events. */
@@ -321,16 +387,6 @@ export interface ThreeShape {
   readonly scene: THREE.Scene
   readonly camera: () => THREE.Camera | undefined
   readonly invalidate: () => void
-  /** Raycasts from normalized device coordinates and dispatches `type`. */
-  readonly pointer: (
-    type:
-      | "click"
-      | "pointerdown"
-      | "pointerup"
-      | "pointermove"
-      | "pointerleave",
-    ndc: { readonly x: number; readonly y: number }
-  ) => boolean
   /** Forwards a value out of the tree, to whoever embeds it. */
   readonly emit: (event: unknown) => void
 }

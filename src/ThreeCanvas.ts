@@ -25,6 +25,7 @@ import type * as Scope from "effect/Scope"
 import * as Stream from "effect/Stream"
 import * as THREE from "three"
 import * as FrameLoop from "./FrameLoop.ts"
+import type * as Interaction from "./Interaction.ts"
 import * as Three from "./Three.ts"
 import * as ThreeRenderer from "./ThreeRenderer.ts"
 import * as ThreeRoot from "./ThreeRoot.ts"
@@ -86,13 +87,49 @@ export interface Options<P extends Schema.Top> {
   readonly camera?: (() => THREE.Camera) | undefined
 }
 
-const pointerTypes = [
-  "click",
+const inputTypes: ReadonlyArray<Interaction.InputType> = [
   "pointerdown",
   "pointerup",
+  "pointercancel",
   "pointermove",
-  "pointerleave"
-] as const
+  "pointerleave",
+  "click",
+  "dblclick",
+  "contextmenu",
+  "wheel"
+]
+
+const pointerTypeOf = (type: string): Three.PointerType =>
+  type === "mouse" || type === "touch" || type === "pen" ? type : ""
+
+/** A DOM pointer, mouse or wheel event as `PointerInput`, positioned over `size`. */
+const inputOf = (
+  type: Interaction.InputType,
+  event: MouseEvent,
+  size: Viewport.Size
+): Interaction.PointerInput => {
+  const pointer = event as Partial<PointerEvent>
+  const wheel = event as Partial<WheelEvent>
+  return {
+    type,
+    ndc: {
+      x: (event.offsetX / size.width) * 2 - 1,
+      y: -(event.offsetY / size.height) * 2 + 1
+    },
+    pointerId: pointer.pointerId ?? 1,
+    pointerType: pointerTypeOf(pointer.pointerType ?? "mouse"),
+    button: event.button,
+    buttons: event.buttons,
+    shift: event.shiftKey,
+    ctrl: event.ctrlKey,
+    alt: event.altKey,
+    meta: event.metaKey,
+    deltaX: wheel.deltaX,
+    deltaY: wheel.deltaY,
+    deltaZ: wheel.deltaZ,
+    prevent: () => event.preventDefault()
+  }
+}
 
 interface Args<P extends Schema.Top> {
   readonly props: P["Type"]
@@ -199,19 +236,25 @@ export const make = <
             (remove) => Effect.sync(remove)
           )
 
-          const ndc = (event: PointerEvent) => {
-            const rect = canvas.getBoundingClientRect()
-            return {
-              x: ((event.clientX - rect.left) / rect.width) * 2 - 1,
-              y: -((event.clientY - rect.top) / rect.height) * 2 + 1
-            }
-          }
-          for (const type of pointerTypes) {
+          // Pointer input, for `Interaction` to raycast.
+          for (const type of inputTypes) {
             const listener = (event: Event) => {
-              threeHost.service.pointer(type, ndc(event as PointerEvent))
+              const mouse = event as MouseEvent
+              const handled = runtime.interaction.input(
+                inputOf(type, mouse, viewport.size())
+              )
+              // A handled press captures the pointer, so a drag that leaves
+              // the canvas still reaches the element.
+              if (type === "pointerdown" && handled) {
+                canvas.setPointerCapture((event as PointerEvent).pointerId)
+              }
             }
+            // Not passive, so a wheel handler with `preventDefault` can stop scrolling.
+            const listenerOptions = { passive: false }
             yield* Effect.acquireRelease(
-              Effect.sync(() => canvas.addEventListener(type, listener)),
+              Effect.sync(() =>
+                canvas.addEventListener(type, listener, listenerOptions)
+              ),
               () =>
                 Effect.sync(() => canvas.removeEventListener(type, listener))
             )

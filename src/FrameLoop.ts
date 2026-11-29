@@ -86,6 +86,9 @@ export const stage = (
 /** Where steps run by default, before rendering. */
 export const Update: Stage = stage("update")
 
+/** Where input is read, before `Update`: coalesced pointer moves, for one. */
+export const Input: Stage = stage("input", { before: [Update] })
+
 /** Where the canvas draws the scene. It runs only on frames that should draw. */
 export const Render: Stage = stage("render", { after: [Update] })
 
@@ -117,6 +120,11 @@ export interface FrameLoopShape {
   readonly add: (step: Step, options?: StepOptions) => () => void
   /** Asks for the next frame to be drawn. */
   readonly invalidate: () => void
+  /**
+   * Asks for one more frame without drawing it, so steps run: a coalesced
+   * pointer move waiting in `Input`, for one.
+   */
+  readonly request: () => void
   /**
    * Runs one frame with `delta` in seconds and returns whether it drew. The
    * frame source calls it; tests and manual mode call it directly.
@@ -197,7 +205,7 @@ export const make = (options?: MakeOptions): FrameLoopShape => {
   let mode: RenderMode = options?.mode ?? "on-demand"
   const frames = options?.frames
 
-  let stages: Array<Stage> = sortStages([Update, Render])
+  let stages: Array<Stage> = sortStages([Input, Update, Render])
   let byStage: Array<Array<Entry>> = stages.map(() => [])
   let pending: Array<Entry> = []
   let removedSome = false
@@ -206,6 +214,7 @@ export const make = (options?: MakeOptions): FrameLoopShape => {
   let seq = 0
 
   let invalidated = true
+  let requested = false
   let elapsed = 0
   let frameCount = 0
   let drawn = 0
@@ -225,7 +234,8 @@ export const make = (options?: MakeOptions): FrameLoopShape => {
 
   const needsFrames = () =>
     frames !== undefined && mode !== "manual" &&
-    (mode === "always" || invalidated || autoCount > 0 || pending.length > 0)
+    (mode === "always" || invalidated || requested || autoCount > 0 ||
+      pending.length > 0)
 
   const stop = () => {
     if (unlisten === undefined) return
@@ -316,6 +326,7 @@ export const make = (options?: MakeOptions): FrameLoopShape => {
   }
 
   const advance = (delta: number): boolean => {
+    requested = false
     settle()
     elapsed += delta
     frame.elapsed = elapsed
@@ -358,6 +369,10 @@ export const make = (options?: MakeOptions): FrameLoopShape => {
     add,
     invalidate() {
       invalidated = true
+      wake()
+    },
+    request() {
+      requested = true
       wake()
     },
     advance,

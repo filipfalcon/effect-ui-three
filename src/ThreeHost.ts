@@ -99,9 +99,36 @@ export interface MakeOptions {
   readonly catalogue: Three.Catalogue
 }
 
+/**
+ * The pointer handlers elements declared, for whatever hit-tests the scene.
+ * The host only keeps them; `Interaction` raycasts and decides who gets what.
+ */
+export interface EventRegistry {
+  /** The objects with a pointer handler, to raycast against. */
+  readonly interactive: () => ReadonlyArray<THREE.Object3D>
+  /** Whether any object has a handler for `type`. */
+  readonly any: (type: Three.PointerEventName) => boolean
+  /** Whether `object` has a handler for `type`. */
+  readonly has: (
+    object: THREE.Object3D,
+    type: Three.PointerEventName
+  ) => boolean
+  /**
+   * Gives `payload` to `object`'s handler for `type`, honouring its
+   * `preventDefault` option through `prevent`. Returns whether it had one.
+   */
+  readonly fire: (
+    object: THREE.Object3D,
+    type: Three.PointerEventName,
+    payload: unknown,
+    prevent?: (() => void) | undefined
+  ) => boolean
+}
+
 export interface ThreeHost {
   readonly host: Renderer.Host<HostNode>
   readonly service: Three.ThreeShape
+  readonly events: EventRegistry
   readonly stats: () => Stats
   /** Disposes every owned object still alive. The Layer calls it when it closes. */
   readonly disposeAll: () => void
@@ -229,8 +256,9 @@ const disposable = (
   typeof (node as { dispose?: unknown }).dispose === "function"
 
 interface EventEntry {
-  handlers: Readonly<Record<string, View.Handler<unknown, any>>>
-  dispatch: Renderer.Dispatch
+  readonly handlers: Readonly<Record<string, View.Handler<unknown, any>>>
+  readonly options: Readonly<Record<string, View.EventOptions>>
+  readonly dispatch: Renderer.Dispatch
 }
 
 export const make = (options: MakeOptions): ThreeHost => {
@@ -267,9 +295,9 @@ export const make = (options: MakeOptions): ThreeHost => {
 
   const events = new WeakMap<HostNode, EventEntry>()
   const interactive = new Set<THREE.Object3D>()
-  let hovered: ReadonlyArray<THREE.Object3D> = []
-  const raycaster = new THREE.Raycaster()
-  const ndcVector = new THREE.Vector2()
+  let interactiveList: ReadonlyArray<THREE.Object3D> | undefined
+  /** How many objects have a handler, per event. */
+  const counts = new Map<string, number>()
 
   let defaultCamera: THREE.Camera | undefined
 
@@ -367,10 +395,9 @@ export const make = (options: MakeOptions): ThreeHost => {
 
   const forget = (node: HostNode): void => {
     if (isObject3D(node)) {
-      interactive.delete(node)
       if (defaultCamera === node) setDefaultCamera(undefined)
+      setHandlers(node, undefined)
     }
-    events.delete(node)
   }
 
   const disposeOne = (node: HostNode): void => {
@@ -483,99 +510,54 @@ export const make = (options: MakeOptions): ThreeHost => {
   // events
   // -------------------------------------------------------------------------
 
-  const payloadOf = (hit: THREE.Intersection): Three.PointerPayload => ({
-    point: { x: hit.point.x, y: hit.point.y, z: hit.point.z },
-    distance: hit.distance,
-    object: hit.object.name,
-    uv: hit.uv === undefined ? null : { x: hit.uv.x, y: hit.uv.y },
-    faceIndex: hit.faceIndex ?? null,
-    instanceId: hit.instanceId ?? null
-  })
-
-  const noHit: Three.PointerPayload = {
-    point: { x: 0, y: 0, z: 0 },
-    distance: Infinity,
-    object: "",
-    uv: null,
-    faceIndex: null,
-    instanceId: null
-  }
-
-  const fire = (
-    object: THREE.Object3D,
-    type: string,
-    payload: Three.PointerPayload
-  ): boolean => {
-    const entry = events.get(object)
-    const handler = entry?.handlers[type]
-    if (entry === undefined || handler === undefined) return false
-    return entry.dispatch(type, handler, payload)
-  }
-
-  /** Objects from `object` up whose handlers include an enter or leave. */
-  const hoverChain = (
-    object: THREE.Object3D | undefined
-  ): Array<THREE.Object3D> => {
-    const chain: Array<THREE.Object3D> = []
-    for (
-      let at = object;
-      at !== undefined && at !== null;
-      at = at.parent ?? undefined
-    ) {
-      const handlers = events.get(at)?.handlers
-      if (
-        handlers !== undefined &&
-        ("pointerenter" in handlers || "pointerleave" in handlers)
-      ) {
-        chain.push(at)
-      }
-    }
-    return chain
-  }
-
-  const updateHover = (hit: THREE.Intersection | undefined): void => {
-    const next = hoverChain(hit?.object)
-    const payload = hit === undefined ? noHit : payloadOf(hit)
-    for (const object of hovered) {
-      if (!next.includes(object)) fire(object, "pointerleave", payload)
-    }
-    for (const object of next) {
-      if (!hovered.includes(object)) fire(object, "pointerenter", payload)
-    }
-    hovered = next
-  }
-
-  const service: Three.ThreeShape = {
-    scene,
-    camera,
-    invalidate,
-    emit,
-    pointer(type, ndc) {
-      const current = camera()
-      if (current === undefined) return false
-      if (type === "pointerleave") {
-        updateHover(undefined)
-        return false
-      }
-      raycaster.setFromCamera(ndcVector.set(ndc.x, ndc.y), current)
-      const hits = interactive.size === 0
-        ? []
-        : raycaster.intersectObjects([...interactive], true)
-      if (type === "pointermove") updateHover(hits[0])
-      for (const hit of hits) {
-        for (
-          let at: THREE.Object3D | null = hit.object;
-          at !== null;
-          at = at.parent
-        ) {
-          if (events.get(at)?.handlers[type] !== undefined) {
-            return fire(at, type, payloadOf(hit))
-          }
-        }
-      }
-      return false
+  const count = (
+    handlers: Readonly<Record<string, unknown>> | undefined,
+    by: number
+  ) => {
+    if (handlers === undefined) return
+    for (const name of Three.pointerEvents) {
+      if (name in handlers) counts.set(name, (counts.get(name) ?? 0) + by)
     }
   }
+
+  const setHandlers = (
+    node: THREE.Object3D,
+    entry: EventEntry | undefined
+  ): void => {
+    count(events.get(node)?.handlers, -1)
+    count(entry?.handlers, 1)
+    const interacts = entry !== undefined &&
+      Three.pointerEvents.some((name) => name in entry.handlers)
+    if (entry === undefined) events.delete(node)
+    else events.set(node, entry)
+    if (interacts !== interactive.has(node)) {
+      if (interacts) interactive.add(node)
+      else interactive.delete(node)
+      interactiveList = undefined
+    }
+  }
+
+  const registry: EventRegistry = {
+    interactive: () => interactiveList ??= [...interactive],
+    any: (type) => (counts.get(type) ?? 0) > 0,
+    has: (object, type) => events.get(object)?.handlers[type] !== undefined,
+    fire(object, type, payload, prevent) {
+      const entry = events.get(object)
+      const handler = entry?.handlers[type]
+      if (entry === undefined || handler === undefined) return false
+      const option = entry.options[type]?.preventDefault
+      if (option === "always") prevent?.()
+      entry.dispatch(
+        type,
+        handler,
+        payload,
+        option === true ? prevent : undefined
+      )
+      return true
+    }
+  }
+
+  const service: Three.ThreeShape = { scene, camera, invalidate, emit }
 
   // -------------------------------------------------------------------------
   // host
@@ -641,12 +623,9 @@ export const make = (options: MakeOptions): ThreeHost => {
       const kids = stateOf(parent).kids
       return kids[kids.indexOf(node) + 1]
     },
-    setEvents(node, handlers, dispatch) {
+    setEvents(node, handlers, dispatch, options) {
       if (!isObject3D(node)) return
-      events.set(node, { handlers, dispatch })
-      if (Three.pointerEvents.some((name) => name in handlers)) {
-        interactive.add(node)
-      } else interactive.delete(node)
+      setHandlers(node, { handlers, options, dispatch })
     },
     elements: [Three.name],
     controlled: new Set(),
@@ -669,6 +648,7 @@ export const make = (options: MakeOptions): ThreeHost => {
   return {
     host,
     service,
+    events: registry,
     stats: () => ({
       created,
       setProp: setProps,

@@ -4,6 +4,7 @@
  * @stability experimental
  */
 export * as FrameLoop from "./FrameLoop.ts"
+export * as Interaction from "./Interaction.ts"
 export * as Three from "./Three.ts"
 export * as ThreeCanvas from "./ThreeCanvas.ts"
 export * as ThreeHost from "./ThreeHost.ts"

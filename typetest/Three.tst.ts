@@ -61,10 +61,43 @@ describe("core vocabulary", () => {
     expect(h.mesh.on).type.toBeCallableWith(
       "click",
       (payload: Three.PointerPayload) =>
-        payload.instanceId === null ? "Msg" : undefined
+        payload.hit.instanceId === null ? "Msg" : undefined
     )
+    for (
+      const name of [
+        "dblclick",
+        "contextmenu",
+        "pointerdown",
+        "pointerenter",
+        "wheel"
+      ] as const
+    ) {
+      expect(h.mesh.on).type.toBeCallableWith(name, "Msg")
+    }
     expect(h.boxGeometry.on).type.not.toBeCallableWith("click", "Msg")
     expect(h.meshBasicMaterial.on).type.not.toBeCallableWith("click", "Msg")
+  })
+
+  it("types each event's payload, with a hit only where one is certain", () => {
+    expect(h.mesh.on).type.toBeCallableWith(
+      "pointerdown",
+      (payload: { readonly hit: Three.Hit }) =>
+        payload.hit.object === "" ? undefined : "Msg"
+    )
+    expect(h.mesh.on).type.not.toBeCallableWith(
+      "pointermove",
+      (payload: { readonly hit: Three.Hit }) =>
+        payload.hit.object === "" ? undefined : "Msg"
+    )
+    expect(h.mesh.on).type.toBeCallableWith(
+      "pointermove",
+      (payload: Three.PointerMovePayload) =>
+        payload.hit === null ? undefined : "Msg"
+    )
+    expect(h.mesh.on).type.toBeCallableWith(
+      "wheel",
+      (payload: Three.WheelPayload) => payload.deltaY > 0 ? "Msg" : undefined
+    )
   })
 
   it("lets only cameras be the default camera", () => {

@@ -76,11 +76,13 @@ pnpm check
 | ------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [`src/Three.ts`](src/Three.ts)                         | Vocabulary: `Three.make(catalogue)`, the default catalogue `Three.core`, and the `Three` host service. Props are typed from the instance (`[x, y, z]` for a `Vector3`, a colour string for a `Color`), and pointer events exist only on `Object3D`s |
 | [`src/All.ts`](src/All.ts)                             | A vocabulary of every class `three` exports that can be a tag. It imports all of three.js, so it suits prototyping, not app bundles                                                                                                                 |
-| [`src/ThreeHost.ts`](src/ThreeHost.ts)                 | The `Renderer.Host`. It keeps a logical tree beside the scene graph, uses Threlte's prop setters and attach rules, disposes nodes in `commit`, and raycasts events, including hover enter and leave                                                 |
+| [`src/ThreeHost.ts`](src/ThreeHost.ts)                 | The `Renderer.Host`. It keeps a logical tree beside the scene graph, uses Threlte's prop setters and attach rules, disposes nodes in `commit`, and keeps the elements' pointer handlers                                                             |
+| [`src/Interaction.ts`](src/Interaction.ts)             | Pointer input without the DOM: raycasting, hover, capture, clicks and coalesced moves, fed positions or rays                                                                                                                                        |
+| [`src/testing/ThreePlay.ts`](src/testing/ThreePlay.ts) | Pointer steps for tests against a real raycast: `click`, `hover`, `drag` by object name                                                                                                                                                             |
 | [`src/FrameLoop.ts`](src/FrameLoop.ts)                 | Per-frame steps in stages, outside the Elm loop, and the render modes. `FrameLoop.step` defines a mount that runs a step on its node every frame, like Threlte's `useTask` or React Three Fiber's `useFrame`                                        |
 | [`src/ThreeRuntime.ts`](src/ThreeRuntime.ts)           | The runtime around a scene as one Layer: the host, a frame loop fed by `AnimationFrames`, the viewport and the fitted default camera. It uses no DOM                                                                                                |
 | [`src/Viewport.ts`](src/Viewport.ts)                   | The size and pixel ratio of the surface, as a service                                                                                                                                                                                               |
-| [`src/ThreeSubscription.ts`](src/ThreeSubscription.ts) | `onResize`, which brings the viewport's size into a Model                                                                                                                                                                                           |
+| [`src/ThreeSubscription.ts`](src/ThreeSubscription.ts) | `onResize`, which brings the viewport's size into a Model, and `onPointerMissed` for clicks no element gets                                                                                                                                         |
 | [`src/ThreeRenderer.ts`](src/ThreeRenderer.ts)         | The renderer as a service, and the settings that may change while it runs                                                                                                                                                                           |
 | [`src/ThreeRoot.ts`](src/ThreeRoot.ts)                 | The bridge root. It keeps the scene's props as its Model and forwards the scene's events out of the tree                                                                                                                                            |
 | [`src/ThreeCanvas.ts`](src/ThreeCanvas.ts)             | Embedding in HTML: a mount on `<canvas>` that acquires a WebGL or WebGPU renderer, follows the canvas's size, draws in a render step and turns pointer events into raycasts, over `ThreeRuntime.layer`                                              |
@@ -90,8 +92,9 @@ pnpm check
 
 - **The scene graph follows the view.** That includes materials and
   geometries, which attach as properties of their mesh.
-- **Click and hover work through raycasting.** An event bubbles up the
-  three.js parent chain to the nearest handler.
+- **Pointer input works through raycasting.** Clicks, hover, drags, the
+  context menu and the wheel all work, by Effect UI's rule that the innermost
+  element with a handler gets an event.
 - **Re-renders stay cheap.** Re-running a whole view with fresh `[x, y, z]`
   arrays sends only the props that changed to three.js. No node is
   recreated.
@@ -237,6 +240,58 @@ checked by hand in a browser, with frames from the browser host's
   `Viewport` service directly.
 - **Renderer settings** (`shadows`, `toneMapping`, `exposure`) are canvas
   args. They apply as they change.
+
+## Interaction
+
+`Interaction` turns pointer input into events on elements. It uses no DOM:
+`ThreeCanvas` feeds it the canvas's pointer events, and a test or an XR
+controller can feed it positions or rays. The host only keeps the handlers
+elements declare. The rules below are pinned by
+[`test/Interaction.test.ts`](test/Interaction.test.ts). Clicks, hover and
+drags were also checked by hand in the example app in a browser.
+
+- **The innermost element with a handler gets the event, and only that
+  one.** This is Effect UI's rule for every host, so nothing bubbles further
+  and nothing stops propagation. A parent learns of an event through its
+  child's messages. A handler that returns `undefined` still takes the event,
+  which is how an object blocks clicks to what's behind it.
+- **The nearest hit decides.** Only objects with a pointer handler, and what's
+  inside them, are tested. The event goes to the first element with a handler
+  for it, on the way up from the nearest hit, or to no one. Objects behind
+  never get it.
+- **Events:** `click`, `dblclick`, `contextmenu`, `pointerdown`, `pointerup`,
+  `pointermove`, `pointerenter`, `pointerleave` and `wheel`, with
+  `preventDefault` as in `Html`.
+- **Clicks.** A click counts when the pointer went down and up on the same
+  element and moved at most `clickDistance` pixels, 8 by default, so a drag
+  doesn't click. `ThreeSubscription.onPointerMissed` gets the clicks no
+  element got, for deselecting.
+- **Capture.** The element that takes a `pointerdown` also gets that pointer's
+  moves and its `pointerup`, even off it, until release. The canvas captures
+  the pointer, so a drag may leave it.
+- **Payloads** are plain data with `Html`'s field names: `button`, `buttons`,
+  the modifiers, `pointerType` and `pointerId`. They also carry `ndc`, the
+  `ray`, and a `hit` with point, distance, normal, uv, face and instance.
+  `hit` is always there on events over the element. It is `null` where the
+  pointer may be off it: moves and release during a capture, and leave. Which
+  object was hit is known to the handler put on it, as in
+  `ClickedCube({ id })`.
+- **Moves** raycast at most once per frame. The first move in a frame runs at
+  once, and the latest of the rest runs in `FrameLoop.Input`. There is no
+  raycast at all while no element listens for moves or hover. On frames that
+  run anyway, hover is checked again, since objects may move under a still
+  pointer.
+- **Options:** `clickDistance`, and `filter` to narrow the hits.
+
+Tests click through a real raycast with `ThreePlay`:
+
+```ts
+const { runtime } = yield * ThreeRuntime.mount(Scene, {}, options)
+const play = ThreePlay.make(runtime)
+play.click("cube-2") // fails if nothing handles it, or something covers it
+play.hover("cube-0")
+play.drag("handle", { x: 0.5, y: 0 })
+```
 
 ## Animation
 

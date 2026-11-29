@@ -6,6 +6,8 @@ import * as Subscription from "@effect/ui/Subscription"
 import type * as View from "@effect/ui/View"
 import * as Cause from "effect/Cause"
 import * as Context from "effect/Context"
+import * as Interaction from "./Interaction.ts"
+import type * as Three from "./Three.ts"
 import * as Viewport from "./Viewport.ts"
 
 export interface ResizePayload {
@@ -66,4 +68,36 @@ export const onResize = <Msg>(
         unlisten()
       }
     }
+  )
+
+interface DeclaredMissed {
+  readonly handler: View.Handler<unknown, Three.PointerInfo>
+}
+
+/**
+ * Sends `handler`'s message for each click that no element got: a click on
+ * empty space, or on objects without a click handler. Use it to deselect.
+ *
+ * `subscriptions: () => [ThreeSubscription.onPointerMissed(Message.Deselected())]`
+ */
+export const onPointerMissed = <Msg>(
+  handler: View.Handler<Msg, Three.PointerInfo>
+): Subscription.Subscription<Msg, Interaction.Interaction> =>
+  Subscription.direct<DeclaredMissed, Msg, Interaction.Interaction>(
+    "effect-ui-three/pointermissed",
+    undefined,
+    { handler },
+    (context, { emit, enter, fail }) =>
+      Context.get(context, Interaction.Interaction).onMissed((info) =>
+        enter((latest) => {
+          try {
+            const message = typeof latest.handler === "function"
+              ? (latest.handler as (info: Three.PointerInfo) => unknown)(info)
+              : latest.handler
+            if (message !== undefined) emit(message as Msg)
+          } catch (error) {
+            fail(Cause.die(error))
+          }
+        })
+      )
   )
