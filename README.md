@@ -95,6 +95,41 @@ pnpm check
   side, `HtmlScene` checks the props sent to the canvas with `expectMount` and
   feeds events back with `mounted`.
 
+## Host core
+
+`ThreeHost` maps what the renderer asks of a host onto three.js objects. The
+rules below are pinned by [`test/HostConformance.test.ts`](test/HostConformance.test.ts).
+
+- **Nodes are the three.js objects.** Refs and mounts get the `Mesh`,
+  `Material` or `BufferGeometry` an element renders to, typed per tag. A
+  mount typed `THREE.Object3D` fits any object.
+- **The tree.** Keyed inserts, moves and removals keep each object. A node
+  moved within one flush is not disposed. `h.keepAlive` parks a subtree
+  outside the scene and brings back the same objects.
+- **Props.**
+  - A prop that goes away restores what its target held before the prop was
+    first set.
+  - Identical values are skipped, including a fresh `[x, y, z]` on every
+    render.
+- **Constructor arguments.**
+  - `createElement(tag, props)` constructs with `props.args` once the renderer
+    passes props, as proposed in
+    [Effect-TS/effect#11089](https://github.com/Effect-TS/effect/issues/11089).
+  - Until then, new `args` are copied into a geometry in place. Any other class
+    needs a new `key`.
+- **Attach.**
+  - A material or geometry child is assigned to its parent's `material` or
+    `geometry`. Any child can instead go to a path given with `.attach(path)`.
+  - What the path held before comes back when the child leaves.
+  - An attached child wins over a prop of the same name on its parent, and
+    that prop is what comes back when the child leaves.
+- **Ownership.** The host disposes only what it constructed, never an object
+  passed in as a prop value. A removed subtree is disposed at the end of the
+  flush, and everything still alive is disposed when the host's `Layer`
+  closes.
+- **Invalidation.** The host invalidates once per flush, and only when the
+  flush changed the scene.
+
 ## Animation
 
 Continuous animation runs in frame steps, not through `update` and `view`.
@@ -122,8 +157,9 @@ every frame.
    cache and no time travel. A cross-host portal, or a nested mount that
    accepts props and `onEmit`, would remove `ThreeRoot`.
 2. **`createElement(tag)` gets no props.** Constructor arguments arrive after
-   the node exists. Geometries copy a fresh geometry into the node. Any other
-   class needs a new `key` to be rebuilt.
+   the node exists. Proposed in
+   [Effect-TS/effect#11089](https://github.com/Effect-TS/effect/issues/11089).
+   The host already reads `props.args` when they're passed.
 3. **Props are compared with `!==`.** Every vector prop reaches `setProp` on
    every render, so the host dedupes them itself.
 4. **An element takes one mount.** Combining a frame step with controls or a

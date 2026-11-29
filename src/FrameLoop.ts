@@ -12,6 +12,7 @@ import * as Component from "@effect/ui/Component"
 import * as Mount from "@effect/ui/Mount"
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
+import * as Layer from "effect/Layer"
 import * as Stream from "effect/Stream"
 
 export type Step = (delta: number, elapsed: number) => void
@@ -83,6 +84,10 @@ export const make = (mode: RenderMode = "on-demand"): FrameLoopShape => {
     stats: () => ({ frames, drawn, steps: entries.length })
   }
 }
+
+/** Provides `loop` as the `FrameLoop` service. */
+export const layer = (loop: FrameLoopShape): Layer.Layer<FrameLoop> =>
+  Layer.succeed(FrameLoop, loop)
 
 /**
  * Defines a mount that runs `step` on its node every frame for as long as
