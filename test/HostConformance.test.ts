@@ -34,6 +34,7 @@ const setup = Effect.fnUntraced(function*(steps: ReadonlyArray<Step>) {
   let invalidations = 0
   const threeHost = ThreeHost.make({
     scene,
+    catalogue: Three.core,
     invalidate: () => {
       invalidations++
     }
@@ -178,7 +179,10 @@ describe("host conformance", () => {
   describe("constructor arguments", () => {
     it.effect("constructs with args when the renderer passes props to createElement", () =>
       Effect.sync(() => {
-        const threeHost = ThreeHost.make({ scene: new THREE.Scene() })
+        const threeHost = ThreeHost.make({
+          scene: new THREE.Scene(),
+          catalogue: Three.core
+        })
         const create = threeHost.host.createElement as (
           tag: string,
           props?: Readonly<Record<string, unknown>>

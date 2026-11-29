@@ -1,6 +1,13 @@
 {
   "$schema": "https://json.schemastore.org/tsconfig",
-  "include": ["src", "test", "example", "*.config.ts", "vitest.setup.ts"],
+  "include": [
+    "src",
+    "test",
+    "typetest",
+    "example",
+    "*.config.ts",
+    "vitest.setup.ts"
+  ],
   "compilerOptions": {
     // Settings follow Effect UI's tsconfig.base.json, so code moves upstream as is.
     "target": "ES2022",

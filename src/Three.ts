@@ -1,9 +1,19 @@
 /**
- * The three.js vocabulary for `@effect/ui`: one tag per catalogued class,
- * typed props derived from the instance, and pointer events from raycasting.
+ * The three.js vocabulary for `@effect/ui`.
  *
- * The catalogue is small on purpose for now. A fuller one would be generated
- * from `three`'s exports, as Threlte's `T` proxy does.
+ * A vocabulary comes from a catalogue: a record from tag to class. Everything
+ * else is derived from the catalogue's type: the tags on `h`, the node each
+ * renders to, its typed props, its constructor arguments, its events and its
+ * refs.
+ *
+ * - `Three.core` is the default catalogue. Its classes are imported by name,
+ *   so a bundle keeps only what the app uses.
+ * - `Three.make(catalogue)` makes a vocabulary from any catalogue. Spread
+ *   `Three.core` and add classes from `three/addons` or your own.
+ * - `Three.component` and `Three.ref` are the core vocabulary's.
+ *
+ * Give the host the same catalogue: `ThreeHost.make({ catalogue })`, or
+ * `vocabulary` on `ThreeCanvas`.
  */
 import * as Component from "@effect/ui/Component"
 import type * as Mount from "@effect/ui/Mount"
@@ -16,24 +26,107 @@ import * as THREE from "three"
 // catalogue
 // ---------------------------------------------------------------------------
 
-export const catalogue = {
+/** A class a tag constructs. */
+export type Ctor = new(...args: any) => object
+
+/** Tags to the classes they construct. */
+export type Catalogue = { readonly [tag: string]: Ctor }
+
+/**
+ * Names `h` already has. A tag with one of them would shadow it: `text`, for
+ * one, replaces `h.text`.
+ */
+export type Reserved =
+  | "text"
+  | "props"
+  | "el"
+  | "id"
+  | "isRunning"
+  | "lazy"
+  | "keepAlive"
+  | "queries"
+  | "reads"
+
+const reserved: ReadonlySet<string> = new Set<Reserved>([
+  "text",
+  "props",
+  "el",
+  "id",
+  "isRunning",
+  "lazy",
+  "keepAlive",
+  "queries",
+  "reads"
+])
+
+/** The default catalogue: the scene-graph classes of `three` most apps use. */
+export const core = {
+  // objects
+  object3D: THREE.Object3D,
   group: THREE.Group,
   mesh: THREE.Mesh,
-  boxGeometry: THREE.BoxGeometry,
-  sphereGeometry: THREE.SphereGeometry,
-  planeGeometry: THREE.PlaneGeometry,
-  torusKnotGeometry: THREE.TorusKnotGeometry,
-  meshStandardMaterial: THREE.MeshStandardMaterial,
-  meshBasicMaterial: THREE.MeshBasicMaterial,
+  instancedMesh: THREE.InstancedMesh,
+  line: THREE.Line,
+  lineSegments: THREE.LineSegments,
+  lineLoop: THREE.LineLoop,
+  points: THREE.Points,
+  sprite: THREE.Sprite,
+  lod: THREE.LOD,
+  // cameras
+  perspectiveCamera: THREE.PerspectiveCamera,
+  orthographicCamera: THREE.OrthographicCamera,
+  // lights
   ambientLight: THREE.AmbientLight,
   directionalLight: THREE.DirectionalLight,
   pointLight: THREE.PointLight,
-  perspectiveCamera: THREE.PerspectiveCamera
+  spotLight: THREE.SpotLight,
+  hemisphereLight: THREE.HemisphereLight,
+  rectAreaLight: THREE.RectAreaLight,
+  // geometries
+  bufferGeometry: THREE.BufferGeometry,
+  boxGeometry: THREE.BoxGeometry,
+  sphereGeometry: THREE.SphereGeometry,
+  planeGeometry: THREE.PlaneGeometry,
+  circleGeometry: THREE.CircleGeometry,
+  ringGeometry: THREE.RingGeometry,
+  coneGeometry: THREE.ConeGeometry,
+  cylinderGeometry: THREE.CylinderGeometry,
+  capsuleGeometry: THREE.CapsuleGeometry,
+  torusGeometry: THREE.TorusGeometry,
+  torusKnotGeometry: THREE.TorusKnotGeometry,
+  tetrahedronGeometry: THREE.TetrahedronGeometry,
+  octahedronGeometry: THREE.OctahedronGeometry,
+  dodecahedronGeometry: THREE.DodecahedronGeometry,
+  icosahedronGeometry: THREE.IcosahedronGeometry,
+  // materials
+  meshBasicMaterial: THREE.MeshBasicMaterial,
+  meshStandardMaterial: THREE.MeshStandardMaterial,
+  meshPhysicalMaterial: THREE.MeshPhysicalMaterial,
+  meshLambertMaterial: THREE.MeshLambertMaterial,
+  meshPhongMaterial: THREE.MeshPhongMaterial,
+  meshToonMaterial: THREE.MeshToonMaterial,
+  meshNormalMaterial: THREE.MeshNormalMaterial,
+  meshMatcapMaterial: THREE.MeshMatcapMaterial,
+  meshDepthMaterial: THREE.MeshDepthMaterial,
+  shadowMaterial: THREE.ShadowMaterial,
+  lineBasicMaterial: THREE.LineBasicMaterial,
+  lineDashedMaterial: THREE.LineDashedMaterial,
+  pointsMaterial: THREE.PointsMaterial,
+  spriteMaterial: THREE.SpriteMaterial,
+  // helpers
+  axesHelper: THREE.AxesHelper,
+  gridHelper: THREE.GridHelper,
+  // fog, attached to the scene with `.attach("fog")`
+  fog: THREE.Fog,
+  fogExp2: THREE.FogExp2
 } as const
 
-export type Catalogue = typeof catalogue
-export type TagName = keyof Catalogue
-export type NodeOf<K extends TagName> = InstanceType<Catalogue[K]>
+export type Core = typeof core
+
+/** The node a tag of catalogue `C` renders to. */
+export type NodeOf<C extends Catalogue, K extends keyof C> = InstanceType<
+  C[K]
+>
 
 // ---------------------------------------------------------------------------
 // props
@@ -53,6 +146,11 @@ export type Settable<T> = T extends THREE.Color ? T | THREE.ColorRepresentation
       | (T extends { setScalar: (s: number) => any } ? number : never)
   : T
 
+/**
+ * Fields that aren't props: identity, the tree, and matrices three.js
+ * computes. `readonly` fields are not left out, since `@types/three` marks
+ * `position`, `rotation` and `scale` `readonly`: they're set in place.
+ */
 type Omitted =
   | "id"
   | "uuid"
@@ -61,9 +159,13 @@ type Omitted =
   | "children"
   | "userData"
   | "animations"
+  | "matrixWorld"
+  | "modelViewMatrix"
+  | "normalMatrix"
   | `is${string}`
 
-type Writable<N> = {
+/** The props of a node of type `N`. */
+export type Props<N> = {
   readonly [
     K in keyof N as K extends Omitted ? never
       : N[K] extends (...args: any) => any ? never
@@ -71,12 +173,32 @@ type Writable<N> = {
   ]?: Settable<N[K]>
 }
 
-export type Props<N> = Writable<N>
+/**
+ * A path to attach a child to on its parent. The common ones are listed for
+ * completion; any path is accepted, since a child doesn't know its parent's
+ * type.
+ */
+export type AttachPath =
+  | "material"
+  | "geometry"
+  | "fog"
+  | "background"
+  | "environment"
+  | "map"
+  | "envMap"
+  | "normalMap"
+  | "roughnessMap"
+  | "metalnessMap"
+  | "emissiveMap"
+  | "aoMap"
+  | "alphaMap"
+  | (string & {})
 
 // ---------------------------------------------------------------------------
 // events
 // ---------------------------------------------------------------------------
 
+/** What a pointer event reports. Plain data, so it logs and replays as is. */
 export interface PointerPayload {
   /** Where the ray hit, in world space. */
   readonly point: {
@@ -87,6 +209,12 @@ export interface PointerPayload {
   readonly distance: number
   /** The `name` of the object hit, which may be a descendant. */
   readonly object: string
+  /** The texture coordinates at the hit, if the geometry has them. */
+  readonly uv: { readonly x: number; readonly y: number } | null
+  /** The index of the face hit, for a mesh. */
+  readonly faceIndex: number | null
+  /** The index of the instance hit, for an `InstancedMesh`. */
+  readonly instanceId: number | null
 }
 
 export interface PointerEvents {
@@ -109,24 +237,24 @@ export const pointerEvents: ReadonlyArray<PointerEventName> = [
   "pointerleave"
 ]
 
-export type EventsOf<K extends TagName> = NodeOf<K> extends THREE.Object3D
-  ? PointerEvents
-  : {}
+/** Only objects in the scene graph can be hit, so only they take pointer events. */
+export type EventsOf<N> = N extends THREE.Object3D ? PointerEvents : {}
 
 // ---------------------------------------------------------------------------
 // builder
 // ---------------------------------------------------------------------------
 
-type ArgsOf<Tag extends string> = Tag extends TagName
-  ? ConstructorParameters<Catalogue[Tag]>
-  : ReadonlyArray<unknown>
-
+/**
+ * The builder of a three.js element. `Node` is the object it renders to and
+ * `Args` its class's constructor parameters.
+ */
 export class Element<
   out Msg,
   out R = never,
   in out E = Record<string, unknown>,
   in out Node = unknown,
-  out Tag extends string = string
+  out Tag extends string = string,
+  in out Args extends ReadonlyArray<unknown> = ReadonlyArray<unknown>
 > extends View.ContainerBuilder<Msg, R, E, Node, Tag> {
   /** Sets several props at once, each through the `set`/`setScalar` heuristics. */
   set(props: Props<Node>): this {
@@ -134,22 +262,22 @@ export class Element<
   }
 
   /**
-   * Constructor arguments. The host node already exists when this arrives,
-   * so only geometries honour a change (by copying a fresh geometry into the
-   * node). Anything else needs a new `key` to be rebuilt.
+   * Constructor arguments. The host constructs with them once the renderer
+   * passes props to `createElement`; until then only geometries take new
+   * arguments in place, and anything else needs a new `key`.
    */
-  args(...args: ArgsOf<Tag>): this {
+  args(...args: Args): this {
     return this.prop("args", args)
   }
 
   /** Assigns the node to a property path of its parent instead of adding it. */
-  attach(path: string): this {
+  attach(path: AttachPath): this {
     return this.prop("attach", path)
   }
 
   /** Makes this camera the one the canvas renders and raycasts with. */
   makeDefault<N extends THREE.Camera>(
-    this: Element<Msg, R, E, N, Tag>,
+    this: Element<Msg, R, E, N, Tag, Args>,
     value = true
   ): this {
     return this.prop("makeDefault", value) as any
@@ -157,7 +285,7 @@ export class Element<
 
   override onMount<R2>(
     mount: Mount.Issued<Msg | Component.Noop, R2, Node, never>
-  ): Element<Msg, R | R2, E, Node, Tag>
+  ): Element<Msg, R | R2, E, Node, Tag, Args>
   override onMount(
     mount: Mount.Issued<
       Msg | Component.Noop | View.MountHint,
@@ -171,14 +299,22 @@ export class Element<
   }
 }
 
-export type Tags<Msg> = {
-  readonly [K in TagName]: View.Shorthand<
-    Element<Msg, never, EventsOf<K>, NodeOf<K>, K>
+/** The tags of catalogue `C`. */
+export type Tags<C extends Catalogue, Msg> = {
+  readonly [K in keyof C & string]: View.Shorthand<
+    Element<
+      Msg,
+      never,
+      EventsOf<InstanceType<C[K]>>,
+      InstanceType<C[K]>,
+      K,
+      ConstructorParameters<C[K]>
+    >
   >
 }
 
 // ---------------------------------------------------------------------------
-// host service and vocabulary
+// host service
 // ---------------------------------------------------------------------------
 
 export interface ThreeShape {
@@ -201,7 +337,7 @@ export interface ThreeShape {
 
 /**
  * The imperative side of a mounted three.js tree. It is also the marker
- * service that `Renderer.mount` requires for this vocabulary.
+ * service that `Renderer.mount` requires for every three.js vocabulary.
  */
 export class Three extends Context.Service<Three, ThreeShape>()(
   "effect-ui-three/Three"
@@ -213,38 +349,80 @@ declare module "@effect/ui/Command" {
   }
 }
 
-export interface Elements extends View.Elements {
-  readonly Tags: Tags<this["Msg"]>
+// ---------------------------------------------------------------------------
+// vocabulary
+// ---------------------------------------------------------------------------
+
+export interface Elements<C extends Catalogue> extends View.Elements {
+  readonly Tags: Tags<C, this["Msg"]>
   readonly Host: Three
 }
 
-export type H<Msg> = View.WithTags<Msg, unknown, Elements>
+/** The `h` of a view in a vocabulary of catalogue `C`. */
+export type HOf<C extends Catalogue, Msg> = View.WithTags<
+  Msg,
+  unknown,
+  Elements<C>
+>
+
+/** The `h` of a view in the core vocabulary. */
+export type H<Msg> = HOf<Core, Msg>
 
 export const name = "three"
 
-const makeTags = (): Readonly<
-  Record<string, Element<any, any, any, any, any>>
-> => {
-  const out: Record<string, Element<any, any, any, any, any>> = {}
+/** A vocabulary made from a catalogue. */
+export interface Vocabulary<C extends Catalogue> {
+  readonly catalogue: C
+  readonly vocabulary: View.Vocabulary<Elements<C>>
+  readonly component: Component.Define<Elements<C>>
+  readonly ref: <K extends keyof C & string>(
+    name: string,
+    tag: K
+  ) => Renderer.Ref<InstanceType<C[K]>>
+}
+
+/**
+ * Makes a vocabulary from `catalogue`. A tag may not use a name `h` already
+ * has (see `Reserved`).
+ *
+ * ```ts
+ * const Scene = Three.make({ ...Three.core, orbitControls: OrbitControls })
+ * const Spinner = Scene.component({ ... }).make({ ... })
+ * ```
+ */
+export const make = <
+  const C extends Catalogue & { readonly [K in Reserved]?: never }
+>(
+  catalogue: C
+): Vocabulary<C> => {
+  const tags: Record<string, Element<any, any, any, any, any, any>> = {}
   for (const tag of Object.keys(catalogue)) {
-    out[tag] = View.shorthand(new Element(tag)) as any
+    if (reserved.has(tag)) {
+      throw new Error(`three vocabulary: <${tag}> would shadow h.${tag}`)
+    }
+    tags[tag] = View.shorthand(new Element(tag)) as any
   }
-  return out
+  const vocabulary: View.Vocabulary<Elements<C>> = {
+    name,
+    tags,
+    // No element takes text.
+    textParents: []
+  }
+  return {
+    catalogue,
+    vocabulary,
+    component:
+      ((options: any) =>
+        Component.define({ ...options, elements: vocabulary })) as any,
+    ref: (refName) => Renderer.ref(refName)
+  }
 }
 
-export const tags = makeTags()
+/** The core vocabulary. */
+export const Core: Vocabulary<Core> = make(core)
 
-export const vocabulary: View.Vocabulary<Elements> = {
-  name,
-  tags,
-  // No element takes text.
-  textParents: []
-}
+export const vocabulary = Core.vocabulary
 
-export const component: Component.Define<Elements> = (options) =>
-  Component.define({ ...options, elements: vocabulary }) as any
+export const component: Component.Define<Elements<Core>> = Core.component
 
-export const ref = <K extends TagName>(
-  refName: string,
-  _tag: K
-): Renderer.Ref<NodeOf<K>> => Renderer.ref<NodeOf<K>>(refName)
+export const ref = Core.ref

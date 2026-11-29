@@ -15,6 +15,7 @@ import type * as Scope from "effect/Scope"
 import * as Stream from "effect/Stream"
 import * as THREE from "three"
 import * as FrameLoop from "./FrameLoop.ts"
+import * as Three from "./Three.ts"
 import * as ThreeHost from "./ThreeHost.ts"
 import * as ThreeRoot from "./ThreeRoot.ts"
 
@@ -84,6 +85,11 @@ export interface Options<P extends Schema.Top> {
   /** The Schema of the scene's props, which the mount's args carry. */
   readonly props: P
   readonly scene: ThreeRoot.SceneChild
+  /**
+   * The vocabulary the scene is written in, whose catalogue the host
+   * constructs from. `Three.Core` by default.
+   */
+  readonly vocabulary?: Three.Vocabulary<any> | undefined
   readonly mode?: FrameLoop.RenderMode | undefined
   /** The camera used until the scene marks one with `makeDefault`. */
   readonly camera?: (() => THREE.Camera) | undefined
@@ -143,6 +149,7 @@ export const make = <
           const loop = FrameLoop.make(options.mode ?? "on-demand")
           const threeHost = ThreeHost.make({
             scene,
+            catalogue: (options.vocabulary ?? Three.Core).catalogue,
             camera: (options.camera ?? defaultCamera)(),
             invalidate: loop.invalidate,
             emit: (event) => {

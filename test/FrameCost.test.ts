@@ -75,6 +75,7 @@ const makeHost = () => {
   const loop = FrameLoop.make()
   const threeHost = ThreeHost.make({
     scene: new THREE.Scene(),
+    catalogue: Three.core,
     invalidate: loop.invalidate
   })
   return { loop, threeHost }

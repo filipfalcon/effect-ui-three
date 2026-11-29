@@ -3,7 +3,7 @@ import { Effect } from "effect"
 import * as THREE from "three"
 import { Spinners, type SpinnersProps } from "../example/Spinners.ts"
 import * as FrameLoop from "../src/FrameLoop.ts"
-import type * as Three from "../src/Three.ts"
+import * as Three from "../src/Three.ts"
 import * as ThreeHost from "../src/ThreeHost.ts"
 import * as ThreeRoot from "../src/ThreeRoot.ts"
 
@@ -22,6 +22,7 @@ const setup = Effect.fnUntraced(function*(props: SpinnersProps) {
   const emitted: Array<unknown> = []
   const threeHost = ThreeHost.make({
     scene,
+    catalogue: Three.core,
     camera,
     invalidate: loop.invalidate,
     emit: (event) => emitted.push(event)
@@ -168,18 +169,3 @@ describe("three host", () => {
       assert.strictEqual(loop.stats().steps, 0)
     }))
 })
-
-// Compile-time checks of the typed props.
-export const typeChecks = (h: Three.H<never>) => [
-  h.mesh.set({ position: [1, 2, 3], scale: 2, visible: false }),
-  h.meshStandardMaterial.set({ color: "red", roughness: 0.5 }),
-  h.boxGeometry.args(1, 2, 3),
-  // @ts-expect-error position takes numbers
-  h.mesh.set({ position: ["1", 2, 3] }),
-  // @ts-expect-error roughness is a number
-  h.meshStandardMaterial.set({ roughness: "high" }),
-  // @ts-expect-error a geometry has no pointer events
-  h.boxGeometry.on("click", undefined as never),
-  // @ts-expect-error only cameras take makeDefault
-  h.mesh.makeDefault()
-]

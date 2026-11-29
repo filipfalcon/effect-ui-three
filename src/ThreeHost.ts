@@ -89,8 +89,11 @@ export interface MakeOptions {
   /** Called once at the end of a flush that changed the scene. */
   readonly invalidate?: (() => void) | undefined
   readonly emit?: ((event: unknown) => void) | undefined
-  /** Extra classes by tag, beside `Three.catalogue`. */
-  readonly catalogue?: Readonly<Record<string, Ctor>> | undefined
+  /**
+   * The classes the host constructs, by tag: the catalogue of the vocabulary
+   * the tree renders with, such as `Three.core`.
+   */
+  readonly catalogue: Three.Catalogue
 }
 
 export interface ThreeHost {
@@ -228,10 +231,7 @@ interface EventEntry {
 }
 
 export const make = (options: MakeOptions): ThreeHost => {
-  const catalogue: Readonly<Record<string, Ctor>> = {
-    ...(Three.catalogue as unknown as Record<string, Ctor>),
-    ...options.catalogue
-  }
+  const catalogue = options.catalogue as Readonly<Record<string, Ctor>>
   const scene = options.scene
   const invalidate = options.invalidate ?? (() => {})
   const emit = options.emit ?? (() => {})
@@ -476,8 +476,20 @@ export const make = (options: MakeOptions): ThreeHost => {
   const payloadOf = (hit: THREE.Intersection): Three.PointerPayload => ({
     point: { x: hit.point.x, y: hit.point.y, z: hit.point.z },
     distance: hit.distance,
-    object: hit.object.name
+    object: hit.object.name,
+    uv: hit.uv === undefined ? null : { x: hit.uv.x, y: hit.uv.y },
+    faceIndex: hit.faceIndex ?? null,
+    instanceId: hit.instanceId ?? null
   })
+
+  const noHit: Three.PointerPayload = {
+    point: { x: 0, y: 0, z: 0 },
+    distance: Infinity,
+    object: "",
+    uv: null,
+    faceIndex: null,
+    instanceId: null
+  }
 
   const fire = (
     object: THREE.Object3D,
@@ -513,9 +525,7 @@ export const make = (options: MakeOptions): ThreeHost => {
 
   const updateHover = (hit: THREE.Intersection | undefined): void => {
     const next = hoverChain(hit?.object)
-    const payload: Three.PointerPayload = hit === undefined
-      ? { point: { x: 0, y: 0, z: 0 }, distance: Infinity, object: "" }
-      : payloadOf(hit)
+    const payload = hit === undefined ? noHit : payloadOf(hit)
     for (const object of hovered) {
       if (!next.includes(object)) fire(object, "pointerleave", payload)
     }

@@ -56,6 +56,14 @@ Run the tests:
 pnpm test --run
 ```
 
+Run the type tests with [TSTyche](https://tstyche.org). TSTyche needs
+TypeScript's JS API, which TypeScript 7 doesn't ship, so it runs them on a
+TypeScript 6 release:
+
+```sh
+pnpm test-types
+```
+
 Type-check the project:
 
 ```sh
@@ -64,14 +72,15 @@ pnpm check
 
 ## Layout
 
-| Path                                       | What it is                                                                                                                                                                                                        |
-| ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`src/Three.ts`](src/Three.ts)             | Vocabulary: three.js classes as tags. Props are typed from the instance (`[x, y, z]` for a `Vector3`, a colour string for a `Color`), and pointer events exist only on `Object3D`s. Also the `Three` host service |
-| [`src/ThreeHost.ts`](src/ThreeHost.ts)     | The `Renderer.Host`. It keeps a logical tree beside the scene graph, uses Threlte's prop setters and attach rules, disposes nodes in `commit`, and raycasts events, including hover enter and leave               |
-| [`src/FrameLoop.ts`](src/FrameLoop.ts)     | Per-frame steps outside the Elm loop and on-demand rendering. `FrameLoop.frame` defines a mount that runs a step on its node every frame, like Threlte's `useTask` or React Three Fiber's `useFrame`              |
-| [`src/ThreeRoot.ts`](src/ThreeRoot.ts)     | The bridge root. It keeps the scene's props as its Model and forwards the scene's events out of the tree                                                                                                          |
-| [`src/ThreeCanvas.ts`](src/ThreeCanvas.ts) | Embedding in HTML: a mount on `<canvas>` that starts a second root on the three host, with a WebGL or WebGPU renderer, resizing, pointer input and a `requestAnimationFrame` loop                                 |
-| [`example/`](example)                      | An HTML app that embeds a scene of spinning, clickable cubes                                                                                                                                                      |
+| Path                                       | What it is                                                                                                                                                                                                                                          |
+| ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`src/Three.ts`](src/Three.ts)             | Vocabulary: `Three.make(catalogue)`, the default catalogue `Three.core`, and the `Three` host service. Props are typed from the instance (`[x, y, z]` for a `Vector3`, a colour string for a `Color`), and pointer events exist only on `Object3D`s |
+| [`src/All.ts`](src/All.ts)                 | A vocabulary of every class `three` exports that can be a tag. It imports all of three.js, so it suits prototyping, not app bundles                                                                                                                 |
+| [`src/ThreeHost.ts`](src/ThreeHost.ts)     | The `Renderer.Host`. It keeps a logical tree beside the scene graph, uses Threlte's prop setters and attach rules, disposes nodes in `commit`, and raycasts events, including hover enter and leave                                                 |
+| [`src/FrameLoop.ts`](src/FrameLoop.ts)     | Per-frame steps outside the Elm loop and on-demand rendering. `FrameLoop.frame` defines a mount that runs a step on its node every frame, like Threlte's `useTask` or React Three Fiber's `useFrame`                                                |
+| [`src/ThreeRoot.ts`](src/ThreeRoot.ts)     | The bridge root. It keeps the scene's props as its Model and forwards the scene's events out of the tree                                                                                                                                            |
+| [`src/ThreeCanvas.ts`](src/ThreeCanvas.ts) | Embedding in HTML: a mount on `<canvas>` that starts a second root on the three host, with a WebGL or WebGPU renderer, resizing, pointer input and a `requestAnimationFrame` loop                                                                   |
+| [`example/`](example)                      | An HTML app that embeds a scene of spinning, clickable cubes                                                                                                                                                                                        |
 
 ## What works
 
@@ -94,6 +103,55 @@ pnpm check
 - **Testing needs no GPU.** The host tests run headless in Node. On the HTML
   side, `HtmlScene` checks the props sent to the canvas with `expectMount` and
   feeds events back with `mounted`.
+
+## Vocabulary
+
+A vocabulary is made from a catalogue: a record from tag to class. The tags
+on `h`, the node each renders to, its props, constructor arguments, events and
+refs are all derived from the catalogue's type. The type tests in
+[`typetest/Three.tst.ts`](typetest/Three.tst.ts) pin these rules.
+
+- **`Three.core`** is the default catalogue, with about 50 classes: objects,
+  cameras, lights, geometries, materials, two helpers and the fogs. Its
+  classes are imported by name, so a bundle keeps only what the app uses.
+  `Three.component` and `Three.ref` belong to the core vocabulary.
+- **`Three.make(catalogue)`** makes a vocabulary from any catalogue. Spread
+  `Three.core` and add classes from `three/addons` or your own. Give the host
+  the same catalogue, either as `catalogue` on `ThreeHost.make` or as
+  `vocabulary` on `ThreeCanvas`:
+
+  ```ts
+  class Spinner extends THREE.Group {
+    speed = 1
+  }
+
+  const Scene = Three.make({ ...Three.core, spinner: Spinner })
+  const App = Scene.component({ ... }).make({
+    view: (h) => h.spinner.set({ speed: 3 }).children(h.mesh(h.boxGeometry))
+  })
+  ```
+
+  There is no global `extend()`, so two vocabularies don't interfere, in tests
+  or in one app.
+- **Reserved names.** A tag may not use a name `h` already has: `text`,
+  `props`, `el`, `id`, `isRunning`, `lazy`, `keepAlive`, `queries` or `reads`.
+  `text`, for one, would replace `h.text`.
+- **`effect-ui-three/All`** has a tag for every class `three` exports that can
+  be one. It finds them by scanning the exports, so it imports all of
+  three.js.
+- **Props** accept what the setters take. Fields that aren't props are left
+  out: identity, the tree, and the matrices three.js computes. `readonly`
+  fields stay, since `@types/three` marks `position`, `rotation` and `scale`
+  `readonly` while they're set in place.
+- **`args`** takes the constructor parameters of the tag's class.
+- **`.attach(path)`** completes the common paths and accepts any other, since
+  a child doesn't know its parent's type.
+- **Pointer events** exist only on `Object3D`s. Their payload is plain data:
+  the point, distance and name of the object hit, plus `uv`, `faceIndex` and
+  `instanceId`.
+- **Modifiers come before children.** `h.mesh(h.boxGeometry)` works, but
+  after a modifier such as `.set(...)` the children go in `.children(...)`, as
+  everywhere in Effect UI.
 
 ## Host core
 
