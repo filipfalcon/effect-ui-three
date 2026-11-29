@@ -37,8 +37,6 @@ export interface Options {
   readonly mode?: FrameLoop.RenderMode | undefined
   /** The viewport to follow. A fresh one at zero size by default. */
   readonly viewport?: Viewport.ViewportShape | undefined
-  /** Where the tree's `Three.emit` goes. */
-  readonly emit?: ((event: unknown) => void) | undefined
   /** Options for pointer input, such as the click distance or a hit filter. */
   readonly interaction?: Interaction.Options | undefined
 }
@@ -105,7 +103,6 @@ export const layer = (options: Options): Layer.Layer<Services> =>
         catalogue: options.catalogue,
         camera: options.camera ?? defaultCamera(),
         invalidate: loop.invalidate,
-        emit: options.emit,
         onCameraChange: fit
       })
       fit(threeHost.service.camera())
@@ -154,13 +151,20 @@ export const mount = <
 >(
   component: Component.Members<Name, Props, Model, Msg, Events, R, V, any>,
   props: Props,
-  options: Options
+  options: Options,
+  mountOptions?: {
+    readonly key?: string | undefined
+    readonly onEmit?: ((event: Events) => void) | undefined
+  }
 ) =>
   Effect.gen(function*() {
     const context = yield* Layer.build(layer(options))
     const runtime = Context.get(context, Runtime)
     const root = yield* Effect.provideContext(
-      Renderer.mount(component, props, runtime.scene),
+      Renderer.mount(component, props, runtime.scene, {
+        ...mountOptions,
+        head: false
+      }),
       context
     )
     return { root, runtime }

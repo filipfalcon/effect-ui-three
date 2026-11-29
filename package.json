@@ -30,12 +30,13 @@
     "three": "^0.187.0"
   },
   "devDependencies": {
-    "@effect/ui": "https://pkg.pr.new/Effect-TS/ui/@effect/ui@87a704b",
+    "@effect/ui": "https://pkg.pr.new/Effect-TS/ui/@effect/ui@1b89db4",
     "@effect/vitest": "^4.1.6",
     "@types/node": "^26.6.10",
     "@types/three": "^0.187.0",
     "dprint": "^0.65.0",
     "effect": "^4.1.6",
+    "happy-dom": "^21.0.4",
     "three": "^0.187.0",
     "tstyche": "^7.2.5",
     "typescript": "^7.0.2",

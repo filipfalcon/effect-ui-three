@@ -84,8 +84,7 @@ pnpm check
 | [`src/Viewport.ts`](src/Viewport.ts)                   | The size and pixel ratio of the surface, as a service                                                                                                                                                                                               |
 | [`src/ThreeSubscription.ts`](src/ThreeSubscription.ts) | `onResize`, which brings the viewport's size into a Model, and `onPointerMissed` for clicks no element gets                                                                                                                                         |
 | [`src/ThreeRenderer.ts`](src/ThreeRenderer.ts)         | The renderer as a service, and the settings that may change while it runs                                                                                                                                                                           |
-| [`src/ThreeRoot.ts`](src/ThreeRoot.ts)                 | The bridge root. It keeps the scene's props as its Model and forwards the scene's events out of the tree                                                                                                                                            |
-| [`src/ThreeCanvas.ts`](src/ThreeCanvas.ts)             | Embedding in HTML: a mount on `<canvas>` that acquires a WebGL or WebGPU renderer, follows the canvas's size, draws in a render step and turns pointer events into raycasts, over `ThreeRuntime.layer`                                              |
+| [`src/ThreeCanvas.ts`](src/ThreeCanvas.ts)             | Embedding in HTML: `ThreeCanvas.make` and `ThreeCanvas.view` mount a scene component on a `<canvas>`, typed by the scene's props, events and services                                                                                               |
 | [`example/`](example)                                  | An HTML app that embeds a scene of spinning, clickable cubes                                                                                                                                                                                        |
 
 ## What works
@@ -329,13 +328,63 @@ Animating through the Model works, and at moderate scale it fits a 16.7 ms
 frame. It costs 4–6× more than a frame step and allocates a full view on
 every frame.
 
+## Embedding
+
+`ThreeCanvas` embeds a scene component in an HTML view. The scene is mounted
+as its own root on a `<canvas>`:
+
+```ts
+const SpinnersCanvas = ThreeCanvas.make("SpinnersCanvas", Spinners)
+
+// in an HTML view
+ThreeCanvas.view(h, SpinnersCanvas, {
+  props: { count: model.count, speed: model.speed },
+  renderer: model.renderer,
+  settings: { toneMapping: "aces" },
+  onEmit: (event) => AppMessage.PickedCube({ id: event.id }),
+  onReady: ({ backend }) => AppMessage.StartedRenderer({ backend }),
+  onUnavailable: ({ reason }) => AppMessage.FailedRenderer({ reason })
+})
+  .key(model.renderer)
+  .attr("aria-label", "Spinning cubes")
+```
+
+The type tests in [`typetest/ThreeCanvas.tst.ts`](typetest/ThreeCanvas.tst.ts)
+and [`test/Embedding.test.ts`](test/Embedding.test.ts) pin these rules. The
+second runs the canvas's real mount in a DOM with a stub renderer. The
+example app was also checked by hand in a browser.
+
+- **Typed across the boundary.** `make` takes the scene component, so its
+  props, its events and the services it needs carry over to the page. A
+  service the scene needs that the page doesn't provide is a compile error on
+  the page. The canvas provides the runtime's services itself.
+- **Props in, events out.** New props reach the scene through the root's
+  `setProps`, and the scene's events come out through the root's `onEmit`.
+  `view` maps them, and the renderer's reports, to the page's messages, as
+  `Canvas.view` does for 2D.
+- **Failures.** A scene that crashes fails the mount, which fails the page
+  component that rendered the canvas, as any failed mount does. A renderer
+  that can't start, such as WebGPU without browser support, comes as
+  `onUnavailable` instead of a crash, so the page can offer another.
+- **What's shared.** The scene inherits the page's services. State shared
+  with the page goes through `UiAtom.share` with one `AtomRegistry` above both.
+  The scene keeps its own query cache, message-log session and Model, and has
+  no DevTools time travel.
+- **Server and tests.** Mounts don't run on the server or in `HtmlScene`, so
+  the canvas renders empty there. `HtmlScene` tests the page with
+  `expectMount` and `mounted`. `ThreeCanvas.RendererFactory` swaps the
+  renderer, for a test that runs the real mount.
+
 ## Open questions for `@effect/ui`
 
-1. **Embedding needs a second root and a bridge.** `Root` cannot take new
-   props, and events leave only through a Command that calls a service. The
-   scene's types are lost at the boundary. The second root has its own query
-   cache and no time travel. A cross-host portal, or a nested mount that
-   accepts props and `onEmit`, would remove `ThreeRoot`.
+1. **A scene mounted from a page is its own island.** It has its own query
+   cache, its own log session and no time travel. A root crash reaches only
+   `fallback`, so the canvas turns it into a mount failure there.
+   - An opt-in `nested` option on `Renderer.mount` would let the inner root
+     share the caller's cache, log under the caller's instance, and report
+     failures through `onFailure`.
+   - A public `Renderer.paint` would let a mount's `paint` show the scene in
+     time travel.
 2. **`createElement(tag)` gets no props.** Constructor arguments arrive after
    the node exists. Proposed in
    [Effect-TS/effect#11089](https://github.com/Effect-TS/effect/issues/11089).

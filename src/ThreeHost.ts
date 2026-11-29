@@ -87,7 +87,6 @@ export interface MakeOptions {
   readonly camera?: THREE.Camera | undefined
   /** Called once at the end of a flush that changed the scene. */
   readonly invalidate?: (() => void) | undefined
-  readonly emit?: ((event: unknown) => void) | undefined
   /** Called when the camera `camera()` returns changes, through `makeDefault`. */
   readonly onCameraChange?:
     | ((camera: THREE.Camera | undefined) => void)
@@ -265,7 +264,6 @@ export const make = (options: MakeOptions): ThreeHost => {
   const catalogue = options.catalogue as Readonly<Record<string, Ctor>>
   const scene = options.scene
   const invalidate = options.invalidate ?? (() => {})
-  const emit = options.emit ?? (() => {})
 
   const states = new WeakMap<HostNode, NodeState>()
   const newState = (owned: boolean): NodeState => ({
@@ -557,7 +555,7 @@ export const make = (options: MakeOptions): ThreeHost => {
     }
   }
 
-  const service: Three.ThreeShape = { scene, camera, invalidate, emit }
+  const service: Three.ThreeShape = { scene, camera, invalidate }
 
   // -------------------------------------------------------------------------
   // host

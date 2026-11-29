@@ -1,17 +1,10 @@
-import { Mount, UiSchema } from "@effect/ui"
+import { UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Schema } from "effect"
 import * as ThreeCanvas from "../src/ThreeCanvas.ts"
-import { Spinners, type SpinnersEvents, SpinnersProps } from "./Spinners.ts"
+import { Spinners } from "./Spinners.ts"
 
-export const SpinnersCanvas = ThreeCanvas.make<
-  "SpinnersCanvas",
-  typeof SpinnersProps,
-  typeof SpinnersEvents.Type
->(
-  "SpinnersCanvas",
-  { props: SpinnersProps, scene: Spinners }
-)
+export const SpinnersCanvas = ThreeCanvas.make("SpinnersCanvas", Spinners)
 
 export const AppModel = Schema.Struct({
   count: Schema.Number,
@@ -30,7 +23,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   ClickedWebGL: {},
   ClickedWebGPU: {},
   PickedCube: { id: Schema.Number },
-  StartedRenderer: { backend: Schema.String }
+  StartedRenderer: { backend: Schema.String },
+  FailedRenderer: { reason: Schema.String }
 })
 
 export const App = Html.component({
@@ -64,7 +58,9 @@ export const App = Html.component({
         ? $.model
         : $.evolve({ renderer: "webgpu", backend: null, picked: null }),
     PickedCube: ($, { id }) => $.evolve({ picked: id }),
-    StartedRenderer: ($, { backend }) => $.evolve({ backend })
+    StartedRenderer: ($, { backend }) => $.evolve({ backend }),
+    FailedRenderer: ($, { reason }) =>
+      $.evolve({ backend: `nothing: ${reason}` })
   },
   view: (h, model) =>
     h.main(
@@ -93,20 +89,17 @@ export const App = Html.component({
             : `Drawing with ${model.backend}`
         )
       ),
-      // A new canvas per renderer: one that had a WebGL context cannot get a WebGPU one.
-      h.canvas.key(model.renderer).attr("aria-label", "Spinning cubes").onMount(
-        SpinnersCanvas({
-          props: { count: model.count, speed: model.speed },
-          renderer: model.renderer,
-          settings: { toneMapping: "aces" }
-        }).pipe(
-          Mount.map((event) =>
-            event._tag === "RendererReady"
-              ? AppMessage.StartedRenderer({ backend: event.backend })
-              : AppMessage.PickedCube({ id: event.id })
-          )
-        )
-      ),
+      ThreeCanvas.view(h, SpinnersCanvas, {
+        props: { count: model.count, speed: model.speed },
+        renderer: model.renderer,
+        settings: { toneMapping: "aces" },
+        onEmit: (event) => AppMessage.PickedCube({ id: event.id }),
+        onReady: ({ backend }) => AppMessage.StartedRenderer({ backend }),
+        onUnavailable: ({ reason }) => AppMessage.FailedRenderer({ reason })
+      })
+        // A new canvas per renderer: one that had a WebGL context cannot get a WebGPU one.
+        .key(model.renderer)
+        .attr("aria-label", "Spinning cubes"),
       h.p(
         model.picked === null ? "Click a cube." : `Picked cube ${model.picked}.`
       )

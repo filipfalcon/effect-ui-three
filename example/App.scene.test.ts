@@ -29,8 +29,26 @@ describe("App", () => {
         .expectMount(canvas(4, 1))
         .click(HtmlLocator.role("button", { name: "faster" }))
         .expectMount(canvas(4, 1.5))
-        .mounted(SpinnersCanvas, { _tag: "Picked", id: 2 })
+        .mounted(SpinnersCanvas, {
+          _tag: "Emitted",
+          event: { _tag: "Picked", id: 2 }
+        })
         .expect(Locator.text("Picked cube 2.")).toExist()
+    }))
+
+  it.effect("shows why a renderer couldn't start", () =>
+    Effect.gen(function*() {
+      const scene = yield* HtmlScene.make(App, {})
+      scene
+        .expectMount(canvas(3, 1))
+        .click(HtmlLocator.role("button", { name: "WebGPU" }))
+        .expectMount(canvas(3, 1, "webgpu"))
+        .mounted(SpinnersCanvas, {
+          _tag: "RendererUnavailable",
+          renderer: "webgpu",
+          reason: "no adapter"
+        })
+        .expect(Locator.text("Drawing with nothing: no adapter")).toExist()
     }))
 
   it.effect("switches to a fresh WebGPU canvas and shows the backend it reports", () =>

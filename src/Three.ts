@@ -387,8 +387,6 @@ export interface ThreeShape {
   readonly scene: THREE.Scene
   readonly camera: () => THREE.Camera | undefined
   readonly invalidate: () => void
-  /** Forwards a value out of the tree, to whoever embeds it. */
-  readonly emit: (event: unknown) => void
 }
 
 /**

@@ -9,7 +9,6 @@ import * as THREE from "three"
 import { Spinners, type SpinnersProps } from "../example/Spinners.ts"
 import * as ThreePlay from "../src/testing/ThreePlay.ts"
 import * as Three from "../src/Three.ts"
-import * as ThreeRoot from "../src/ThreeRoot.ts"
 import * as ThreeRuntime from "../src/ThreeRuntime.ts"
 import * as Viewport from "../src/Viewport.ts"
 
@@ -24,13 +23,13 @@ const inputSteps = 1
 const setup = Effect.fnUntraced(function*(props: SpinnersProps) {
   const emitted: Array<unknown> = []
   const { root, runtime } = yield* ThreeRuntime.mount(
-    ThreeRoot.make(Spinners),
+    Spinners,
     props,
     {
       catalogue: Three.core,
-      viewport: Viewport.make({ width: 800, height: 800 }),
-      emit: (event) => emitted.push(event)
-    }
+      viewport: Viewport.make({ width: 800, height: 800 })
+    },
+    { onEmit: (event) => emitted.push(event) }
   )
   yield* settle
   const { loop, scene, threeHost } = runtime
@@ -121,9 +120,7 @@ describe("example scene", () => {
       geometry.addEventListener("dispose", () => {
         disposed = true
       })
-      root.send(
-        ThreeRoot.RootMessage.ReceivedProps({ props: { count: 2, speed: 1 } })
-      )
+      root.setProps({ count: 2, speed: 1 })
       yield* settle
       assert.deepStrictEqual(cubes().map((cube) => cube.name), [
         "cube-0",
