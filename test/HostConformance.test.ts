@@ -6,7 +6,6 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import * as THREE from "three"
-import * as FrameLoop from "../src/FrameLoop.ts"
 import * as Three from "../src/Three.ts"
 import * as ThreeHost from "../src/ThreeHost.ts"
 
@@ -39,12 +38,7 @@ const setup = Effect.fnUntraced(function*(steps: ReadonlyArray<Step>) {
       invalidations++
     }
   })
-  const root = yield* ThreeHost.mount(
-    stage(steps),
-    {},
-    threeHost,
-    FrameLoop.make()
-  )
+  const root = yield* ThreeHost.mount(stage(steps), {}, threeHost)
   yield* settle
   const go = (step: number) =>
     Effect.andThen(Effect.sync(() => root.send(step)), settle)

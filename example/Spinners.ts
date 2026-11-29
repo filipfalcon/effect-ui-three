@@ -1,17 +1,19 @@
 import { UiSchema } from "@effect/ui"
-import { Schema } from "effect"
+import { Effect, Schema } from "effect"
 import type * as THREE from "three"
 import * as FrameLoop from "../src/FrameLoop.ts"
 import * as Three from "../src/Three.ts"
 
 /** Rotates its node every frame, without a message per frame. */
-export const Spin = FrameLoop.frame(
+export const Spin = FrameLoop.step(
   "Spin",
   { args: { speed: Schema.Number } },
-  (node: THREE.Object3D, { speed }, delta) => {
-    node.rotation.x += speed * delta * 0.5
-    node.rotation.y += speed * delta
-  }
+  (node: THREE.Object3D, args) =>
+    Effect.succeed((frame) => {
+      const { speed } = args()
+      node.rotation.x += speed * frame.delta * 0.5
+      node.rotation.y += speed * frame.delta
+    })
 )
 
 export const SpinnersProps = Schema.Struct({

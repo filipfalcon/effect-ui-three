@@ -72,15 +72,19 @@ pnpm check
 
 ## Layout
 
-| Path                                       | What it is                                                                                                                                                                                                                                          |
-| ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`src/Three.ts`](src/Three.ts)             | Vocabulary: `Three.make(catalogue)`, the default catalogue `Three.core`, and the `Three` host service. Props are typed from the instance (`[x, y, z]` for a `Vector3`, a colour string for a `Color`), and pointer events exist only on `Object3D`s |
-| [`src/All.ts`](src/All.ts)                 | A vocabulary of every class `three` exports that can be a tag. It imports all of three.js, so it suits prototyping, not app bundles                                                                                                                 |
-| [`src/ThreeHost.ts`](src/ThreeHost.ts)     | The `Renderer.Host`. It keeps a logical tree beside the scene graph, uses Threlte's prop setters and attach rules, disposes nodes in `commit`, and raycasts events, including hover enter and leave                                                 |
-| [`src/FrameLoop.ts`](src/FrameLoop.ts)     | Per-frame steps outside the Elm loop and on-demand rendering. `FrameLoop.frame` defines a mount that runs a step on its node every frame, like Threlte's `useTask` or React Three Fiber's `useFrame`                                                |
-| [`src/ThreeRoot.ts`](src/ThreeRoot.ts)     | The bridge root. It keeps the scene's props as its Model and forwards the scene's events out of the tree                                                                                                                                            |
-| [`src/ThreeCanvas.ts`](src/ThreeCanvas.ts) | Embedding in HTML: a mount on `<canvas>` that starts a second root on the three host, with a WebGL or WebGPU renderer, resizing, pointer input and a `requestAnimationFrame` loop                                                                   |
-| [`example/`](example)                      | An HTML app that embeds a scene of spinning, clickable cubes                                                                                                                                                                                        |
+| Path                                                   | What it is                                                                                                                                                                                                                                          |
+| ------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`src/Three.ts`](src/Three.ts)                         | Vocabulary: `Three.make(catalogue)`, the default catalogue `Three.core`, and the `Three` host service. Props are typed from the instance (`[x, y, z]` for a `Vector3`, a colour string for a `Color`), and pointer events exist only on `Object3D`s |
+| [`src/All.ts`](src/All.ts)                             | A vocabulary of every class `three` exports that can be a tag. It imports all of three.js, so it suits prototyping, not app bundles                                                                                                                 |
+| [`src/ThreeHost.ts`](src/ThreeHost.ts)                 | The `Renderer.Host`. It keeps a logical tree beside the scene graph, uses Threlte's prop setters and attach rules, disposes nodes in `commit`, and raycasts events, including hover enter and leave                                                 |
+| [`src/FrameLoop.ts`](src/FrameLoop.ts)                 | Per-frame steps in stages, outside the Elm loop, and the render modes. `FrameLoop.step` defines a mount that runs a step on its node every frame, like Threlte's `useTask` or React Three Fiber's `useFrame`                                        |
+| [`src/ThreeRuntime.ts`](src/ThreeRuntime.ts)           | The runtime around a scene as one Layer: the host, a frame loop fed by `AnimationFrames`, the viewport and the fitted default camera. It uses no DOM                                                                                                |
+| [`src/Viewport.ts`](src/Viewport.ts)                   | The size and pixel ratio of the surface, as a service                                                                                                                                                                                               |
+| [`src/ThreeSubscription.ts`](src/ThreeSubscription.ts) | `onResize`, which brings the viewport's size into a Model                                                                                                                                                                                           |
+| [`src/ThreeRenderer.ts`](src/ThreeRenderer.ts)         | The renderer as a service, and the settings that may change while it runs                                                                                                                                                                           |
+| [`src/ThreeRoot.ts`](src/ThreeRoot.ts)                 | The bridge root. It keeps the scene's props as its Model and forwards the scene's events out of the tree                                                                                                                                            |
+| [`src/ThreeCanvas.ts`](src/ThreeCanvas.ts)             | Embedding in HTML: a mount on `<canvas>` that acquires a WebGL or WebGPU renderer, follows the canvas's size, draws in a render step and turns pointer events into raycasts, over `ThreeRuntime.layer`                                              |
+| [`example/`](example)                                  | An HTML app that embeds a scene of spinning, clickable cubes                                                                                                                                                                                        |
 
 ## What works
 
@@ -188,23 +192,86 @@ rules below are pinned by [`test/HostConformance.test.ts`](test/HostConformance.
 - **Invalidation.** The host invalidates once per flush, and only when the
   flush changed the scene.
 
+## Runtime
+
+`ThreeRuntime.layer` provides everything that runs over time around a scene:
+the host, the frame loop, the viewport and the default camera. It uses no
+DOM, so tests run it with `TestAnimationFrames`. `ThreeCanvas` adds the parts
+that need the DOM. The rules below are pinned by
+[`test/FrameLoop.test.ts`](test/FrameLoop.test.ts) and
+[`test/Runtime.test.ts`](test/Runtime.test.ts). The example app was also
+checked by hand in a browser, with frames from the browser host's
+`AnimationFrames`.
+
+- **Frames come from `HtmlSubscription.AnimationFrames`.** That is the same
+  source as HTML's `onAnimationFrame`. The loop listens only while it needs
+  frames, so an idle on-demand scene schedules none. After idle time, delta is
+  measured from when the loop resumed.
+- **Stages.** Steps run in stages, ordered by `before` and `after`, and by
+  `order` within a stage. `FrameLoop.Update` runs first and
+  `FrameLoop.Render` last, and `Render` runs only on frames that draw.
+  Drawing is itself a step in `Render`, so post-processing can replace it. A
+  stage's `run` callback decides how often its steps run in a frame, for a
+  fixed-timestep physics stage.
+- **Render modes.**
+  - `"on-demand"` (the default) draws when something invalidated the frame,
+    or while a step that invalidates runs.
+  - `"always"` draws every frame.
+  - `"manual"` listens for no frames and draws on each `advance`.
+- **Invalidation.** The host invalidates when a flush changes the scene, the
+  runtime when the viewport or the default camera changes, and code anywhere
+  through `Three.invalidate`.
+  - A step invalidates every frame while it runs, unless it's added with
+    `invalidate: "never"`.
+  - Such a step calls `frame.invalidate()` while it still moves something.
+- **Errors.** A step that throws is removed and the others keep running. A
+  `FrameLoop.step` mount fails, so the component that rendered it fails.
+- **Registration.** Added steps are sorted in at the next frame, and removed
+  ones are dropped after it. 5,000 steps mount and unmount without quadratic
+  cost.
+- **The camera fits the viewport.** A perspective camera gets the viewport's
+  aspect when it becomes the default, including through `makeDefault` after
+  the last resize.
+- **Views get the size as a message.** `ThreeSubscription.onResize` sends it
+  when it starts and after each change. Steps, mounts and Commands read the
+  `Viewport` service directly.
+- **Renderer settings** (`shadows`, `toneMapping`, `exposure`) are canvas
+  args. They apply as they change.
+
 ## Animation
 
 Continuous animation runs in frame steps, not through `update` and `view`.
 The Model keeps the intent, such as a speed, a target or a selection. Frame
 steps apply the motion directly to the nodes, as `useFrame` does in React
-Three Fiber and `useTask` does in Threlte.
+Three Fiber and `useTask` does in Threlte:
+
+```ts
+const Spin = FrameLoop.step(
+  "Spin",
+  { args: { speed: Schema.Number } },
+  (node: THREE.Object3D, args) =>
+    Effect.succeed((frame) => {
+      node.rotation.y += args().speed * frame.delta
+    })
+)
+
+// in a view
+h.mesh.onMount(Spin({ speed: model.speed }))
+```
+
+The setup is an Effect, so it can use services. It runs once and returns the
+step. `args()` reads the latest args without a re-render.
 
 The test `test/FrameCost.test.ts` measures both approaches. It counts CPU
 time in Node, without any GPU work:
 
 | Meshes | Frame step | Message per frame through the Model |
 | ------ | ---------- | ----------------------------------- |
-| 500    | ~0.09 ms   | ~0.55 ms                            |
-| 5,000  | ~0.8 ms    | ~4.5–5.7 ms                         |
+| 500    | ~0.1 ms    | ~0.6 ms                             |
+| 5,000  | ~1.3 ms    | ~6 ms                               |
 
 Animating through the Model works, and at moderate scale it fits a 16.7 ms
-frame. It costs 5–7× more than a frame step and allocates a full view on
+frame. It costs 4–6× more than a frame step and allocates a full view on
 every frame.
 
 ## Open questions for `@effect/ui`
@@ -222,6 +289,11 @@ every frame.
    every render, so the host dedupes them itself.
 4. **An element takes one mount.** Combining a frame step with controls or a
    loader on one object needs a wrapper group.
+5. **`AnimationFrames` lives under `@effect/ui/html`.** A host-neutral frame
+   source would let a three.js host run without importing the HTML module.
+6. **Mounts read later args only through a Stream.** `FrameLoop.step` keeps
+   one fiber per step to follow `changes`. A synchronous `latest()` would
+   remove it.
 
 ## Credits
 

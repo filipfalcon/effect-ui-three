@@ -28,7 +28,9 @@ const setup = Effect.fnUntraced(function*(props: SpinnersProps) {
     emit: (event) => emitted.push(event)
   })
   const Root = ThreeRoot.make(Spinners)
-  const root = yield* ThreeHost.mount(Root, props, threeHost, loop)
+  const root = yield* ThreeHost.mount(Root, props, threeHost).pipe(
+    Effect.provideService(FrameLoop.FrameLoop, loop)
+  )
   yield* settle
   const group = scene.children[0] as THREE.Group
   const cubes = () =>

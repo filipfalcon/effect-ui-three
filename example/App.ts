@@ -97,7 +97,8 @@ export const App = Html.component({
       h.canvas.key(model.renderer).attr("aria-label", "Spinning cubes").onMount(
         SpinnersCanvas({
           props: { count: model.count, speed: model.speed },
-          renderer: model.renderer
+          renderer: model.renderer,
+          settings: { toneMapping: "aces" }
         }).pipe(
           Mount.map((event) =>
             event._tag === "RendererReady"

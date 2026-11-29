@@ -4,26 +4,31 @@ import { describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { App, SpinnersCanvas } from "./App.ts"
 
+const canvas = (
+  count: number,
+  speed: number,
+  renderer: "webgl" | "webgpu" = "webgl"
+) =>
+  SpinnersCanvas({
+    props: { count, speed },
+    renderer,
+    settings: { toneMapping: "aces" }
+  })
+
 describe("App", () => {
   it.effect("drives the 3D canvas with props and handles what it emits", () =>
     Effect.gen(function*() {
       const scene = yield* HtmlScene.make(App, {})
       scene
-        .expectMount(
-          SpinnersCanvas({ props: { count: 3, speed: 1 }, renderer: "webgl" })
-        )
+        .expectMount(canvas(3, 1))
         .expect(Locator.text("Starting renderer…")).toExist()
         .mounted(SpinnersCanvas, { _tag: "RendererReady", backend: "WebGL" })
         .expect(Locator.text("Drawing with WebGL")).toExist()
         .expect(Locator.text("Click a cube.")).toExist()
         .click(HtmlLocator.role("button", { name: "+ cube" }))
-        .expectMount(
-          SpinnersCanvas({ props: { count: 4, speed: 1 }, renderer: "webgl" })
-        )
+        .expectMount(canvas(4, 1))
         .click(HtmlLocator.role("button", { name: "faster" }))
-        .expectMount(
-          SpinnersCanvas({ props: { count: 4, speed: 1.5 }, renderer: "webgl" })
-        )
+        .expectMount(canvas(4, 1.5))
         .mounted(SpinnersCanvas, { _tag: "Picked", id: 2 })
         .expect(Locator.text("Picked cube 2.")).toExist()
     }))
@@ -32,14 +37,10 @@ describe("App", () => {
     Effect.gen(function*() {
       const scene = yield* HtmlScene.make(App, {})
       scene
-        .expectMount(
-          SpinnersCanvas({ props: { count: 3, speed: 1 }, renderer: "webgl" })
-        )
+        .expectMount(canvas(3, 1))
         .mounted(SpinnersCanvas, { _tag: "RendererReady", backend: "WebGL" })
         .click(HtmlLocator.role("button", { name: "WebGPU" }))
-        .expectMount(
-          SpinnersCanvas({ props: { count: 3, speed: 1 }, renderer: "webgpu" })
-        )
+        .expectMount(canvas(3, 1, "webgpu"))
         .expect(Locator.text("Starting renderer…")).toExist()
         .mounted(SpinnersCanvas, { _tag: "RendererReady", backend: "WebGPU" })
         .expect(Locator.text("Drawing with WebGPU")).toExist()

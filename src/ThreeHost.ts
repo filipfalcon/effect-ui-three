@@ -44,7 +44,6 @@ import * as Effect from "effect/Effect"
 import * as Equal from "effect/Equal"
 import * as Layer from "effect/Layer"
 import * as THREE from "three"
-import * as FrameLoop from "./FrameLoop.ts"
 import * as Three from "./Three.ts"
 
 /** The node `createText` returns. The vocabulary allows no text, so it never shows. */
@@ -89,6 +88,10 @@ export interface MakeOptions {
   /** Called once at the end of a flush that changed the scene. */
   readonly invalidate?: (() => void) | undefined
   readonly emit?: ((event: unknown) => void) | undefined
+  /** Called when the camera `camera()` returns changes, through `makeDefault`. */
+  readonly onCameraChange?:
+    | ((camera: THREE.Camera | undefined) => void)
+    | undefined
   /**
    * The classes the host constructs, by tag: the catalogue of the vocabulary
    * the tree renders with, such as `Three.core`.
@@ -365,7 +368,7 @@ export const make = (options: MakeOptions): ThreeHost => {
   const forget = (node: HostNode): void => {
     if (isObject3D(node)) {
       interactive.delete(node)
-      if (defaultCamera === node) defaultCamera = undefined
+      if (defaultCamera === node) setDefaultCamera(undefined)
     }
     events.delete(node)
   }
@@ -397,6 +400,13 @@ export const make = (options: MakeOptions): ThreeHost => {
   // -------------------------------------------------------------------------
 
   const camera = (): THREE.Camera | undefined => defaultCamera ?? options.camera
+
+  const setDefaultCamera = (next: THREE.Camera | undefined): void => {
+    if (defaultCamera === next) return
+    defaultCamera = next
+    dirty = true
+    options.onCameraChange?.(camera())
+  }
 
   const setProp = (node: HostNode, name: string, value: unknown): void => {
     setProps++
@@ -433,8 +443,8 @@ export const make = (options: MakeOptions): ThreeHost => {
     }
     if (name === "makeDefault") {
       if (isCamera(node)) {
-        if (value === true) defaultCamera = node
-        else if (defaultCamera === node) defaultCamera = undefined
+        if (value === true) setDefaultCamera(node)
+        else if (defaultCamera === node) setDefaultCamera(undefined)
       }
       return
     }
@@ -695,9 +705,9 @@ export const layer = (
   Layer.unwrap(Effect.sync(() => layerFrom(make(options))))
 
 /**
- * Mounts `component` into the host's scene, with the host and `loop`
- * provided. The tree, and the host's Layer, live until the caller's Scope
- * closes.
+ * Mounts `component` into the host's scene with the host provided. Anything
+ * else the tree needs, such as a `FrameLoop`, comes from the caller. The
+ * tree, and the host's Layer, live until the caller's Scope closes.
  */
 export const mount = <
   Name extends string,
@@ -710,13 +720,10 @@ export const mount = <
 >(
   component: Component.Members<Name, Props, Model, Msg, Events, R, V, any>,
   props: Props,
-  threeHost: ThreeHost,
-  loop: FrameLoop.FrameLoopShape
+  threeHost: ThreeHost
 ) =>
   Effect.gen(function*() {
-    const context = yield* Layer.build(
-      Layer.merge(layerFrom(threeHost), FrameLoop.layer(loop))
-    )
+    const context = yield* Layer.build(layerFrom(threeHost))
     return yield* Effect.provideContext(
       Renderer.mount(component, props, threeHost.service.scene),
       context

@@ -2,7 +2,6 @@ import { assert, describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import * as THREE from "three"
 import { All, catalogue as all } from "../src/All.ts"
-import * as FrameLoop from "../src/FrameLoop.ts"
 import * as Three from "../src/Three.ts"
 import * as ThreeHost from "../src/ThreeHost.ts"
 
@@ -31,7 +30,7 @@ describe("vocabulary", () => {
       })
       const scene = new THREE.Scene()
       const threeHost = ThreeHost.make({ scene, catalogue: Scene.catalogue })
-      yield* ThreeHost.mount(App, {}, threeHost, FrameLoop.make())
+      yield* ThreeHost.mount(App, {}, threeHost)
       yield* settle
       const spinner = scene.children[0]
       assert.instanceOf(spinner, Spinner)

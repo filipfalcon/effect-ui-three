@@ -93,7 +93,9 @@ describe("frame cost", () => {
   it.effect("a FrameLoop step reaches three.js without touching the renderer", () =>
     Effect.gen(function*() {
       const { loop, threeHost } = makeHost()
-      yield* ThreeHost.mount(StepSpinners, { count: N }, threeHost, loop)
+      yield* ThreeHost.mount(StepSpinners, { count: N }, threeHost).pipe(
+        Effect.provideService(FrameLoop.FrameLoop, loop)
+      )
       yield* tick
       yield* tick
       assert.strictEqual(loop.stats().steps, N)
@@ -113,13 +115,8 @@ describe("frame cost", () => {
 
   it.effect("an Elm message per frame re-runs the view and applies every rotation", () =>
     Effect.gen(function*() {
-      const { loop, threeHost } = makeHost()
-      const root = yield* ThreeHost.mount(
-        ElmSpinners,
-        { count: N },
-        threeHost,
-        loop
-      )
+      const { threeHost } = makeHost()
+      const root = yield* ThreeHost.mount(ElmSpinners, { count: N }, threeHost)
       yield* tick
       const before = threeHost.stats()
       const start = performance.now()

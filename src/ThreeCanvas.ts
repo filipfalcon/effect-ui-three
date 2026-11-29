@@ -2,70 +2,58 @@
  * Embeds a three.js tree in an HTML view: a mount on `<canvas>` that starts
  * a second root on the three host, the analogue of Threlte's `<Canvas>`.
  *
+ * The canvas only does what needs the DOM. It acquires the renderer, keeps
+ * the `Viewport` in step with the canvas through a `ResizeObserver`, adds a
+ * step in `FrameLoop.Render` that draws, and turns pointer events into
+ * raycasts. Everything else is `ThreeRuntime.layer`. Frames come from the
+ * page's `HtmlSubscription.AnimationFrames`, so the loop runs only while the
+ * scene needs frames.
+ *
  * The second root is its own island. Its services are inherited from the
  * HTML tree, but it has its own query cache, no shared state with the page,
  * and no DevTools time travel. Props go in as mount args, which the bridge
  * root turns into `ReceivedProps`; events come out as the mount's stream.
  */
 import * as Mount from "@effect/ui/Mount"
+import * as Renderer from "@effect/ui/Renderer"
+import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
+import * as Layer from "effect/Layer"
 import * as Queue from "effect/Queue"
-import * as Schema from "effect/Schema"
+import type * as Schema from "effect/Schema"
 import type * as Scope from "effect/Scope"
 import * as Stream from "effect/Stream"
 import * as THREE from "three"
 import * as FrameLoop from "./FrameLoop.ts"
 import * as Three from "./Three.ts"
-import * as ThreeHost from "./ThreeHost.ts"
+import * as ThreeRenderer from "./ThreeRenderer.ts"
 import * as ThreeRoot from "./ThreeRoot.ts"
+import * as ThreeRuntime from "./ThreeRuntime.ts"
+import * as Viewport from "./Viewport.ts"
 
-/**
- * Which renderer draws the canvas. `"webgpu"` uses three's `WebGPURenderer`,
- * which falls back to a WebGL 2 backend where the browser has no WebGPU. The
- * scene graph and the host are the same for both: three's WebGPU and WebGL
- * builds share one core (`three.core.js`), so nodes made from `three` render
- * with either.
- */
-export const RendererKind = Schema.Literals(["webgl", "webgpu"])
-export type RendererKind = typeof RendererKind.Type
-
-/** The backend that actually draws, reported once the renderer is ready. */
-export type Backend = "WebGL" | "WebGPU" | "WebGL 2 (WebGPU fallback)"
+export const RendererKind = ThreeRenderer.RendererKind
+export type RendererKind = ThreeRenderer.RendererKind
+export type Backend = ThreeRenderer.Backend
 
 export interface RendererReady {
   readonly _tag: "RendererReady"
   readonly backend: Backend
 }
 
-/** What both renderers offer that the canvas uses. */
-interface AnyRenderer {
-  setPixelRatio(value: number): void
-  setSize(width: number, height: number, updateStyle?: boolean): void
-  render(scene: THREE.Object3D, camera: THREE.Camera): void
-  dispose(): void
-}
-
 const acquireRenderer = (
   kind: RendererKind,
   canvas: HTMLCanvasElement
-): Effect.Effect<
-  { readonly renderer: AnyRenderer; readonly backend: Backend },
-  never,
-  Scope.Scope
-> =>
-  kind === "webgl"
-    ? Effect.acquireRelease(
-      Effect.sync(() => ({
+): Effect.Effect<ThreeRenderer.ThreeRendererShape, never, Scope.Scope> =>
+  Effect.acquireRelease(
+    kind === "webgl"
+      ? Effect.sync((): ThreeRenderer.ThreeRendererShape => ({
         renderer: new THREE.WebGLRenderer({
           canvas,
           antialias: true
-        }) as AnyRenderer,
-        backend: "WebGL" as const
-      })),
-      ({ renderer }) => Effect.sync(() => renderer.dispose())
-    )
-    : Effect.acquireRelease(
-      Effect.promise(async () => {
+        }) as unknown as ThreeRenderer.AnyRenderer,
+        backend: "WebGL"
+      }))
+      : Effect.promise(async () => {
         // Loaded on demand, so a WebGL page never downloads the WebGPU build.
         const { WebGPURenderer } = await import("three/webgpu")
         const renderer = new WebGPURenderer({ canvas, antialias: true })
@@ -76,10 +64,13 @@ const acquireRenderer = (
               .isWebGPUBackend === true
             ? "WebGPU"
             : "WebGL 2 (WebGPU fallback)"
-        return { renderer: renderer as AnyRenderer, backend }
+        return {
+          renderer: renderer as unknown as ThreeRenderer.AnyRenderer,
+          backend
+        }
       }),
-      ({ renderer }) => Effect.sync(() => renderer.dispose())
-    )
+    ({ renderer }) => Effect.sync(() => renderer.dispose())
+  )
 
 export interface Options<P extends Schema.Top> {
   /** The Schema of the scene's props, which the mount's args carry. */
@@ -95,13 +86,6 @@ export interface Options<P extends Schema.Top> {
   readonly camera?: (() => THREE.Camera) | undefined
 }
 
-const defaultCamera = (): THREE.Camera => {
-  const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 100)
-  camera.position.set(0, 0, 8)
-  camera.lookAt(0, 0, 0)
-  return camera
-}
-
 const pointerTypes = [
   "click",
   "pointerdown",
@@ -113,15 +97,24 @@ const pointerTypes = [
 interface Args<P extends Schema.Top> {
   readonly props: P["Type"]
   readonly renderer: RendererKind
+  readonly settings: ThreeRenderer.Settings
 }
 
+/** The canvas's size in CSS pixels and the device pixel ratio. */
+const measure = (canvas: HTMLCanvasElement) => ({
+  size: { width: canvas.clientWidth, height: canvas.clientHeight },
+  dpr: globalThis.devicePixelRatio ?? 1
+})
+
 /**
- * Defines the mount. Issue it on a canvas with the scene's props and the
- * renderer, and map what the scene emits, plus `RendererReady`:
- * `h.canvas.key(renderer).onMount(Scene3D({ props, renderer }).pipe(Mount.map(toMessage)))`.
+ * Defines the mount. Issue it on a canvas with the scene's props, the
+ * renderer and its settings, and map what the scene emits, plus
+ * `RendererReady`:
+ * `h.canvas.key(renderer).onMount(Scene3D({ props, renderer, settings }).pipe(Mount.map(toMessage)))`.
  *
  * The renderer is read once: a canvas that had a WebGL context cannot get a
  * WebGPU one, so switching renderer needs a new canvas, which a `key` gives.
+ * Settings apply as they change.
  */
 export const make = <
   const Name extends string,
@@ -134,72 +127,79 @@ export const make = <
   const Root = ThreeRoot.make(options.scene, `${name}Root`)
   return Mount.makeStream(
     name,
-    { args: { props: options.props, renderer: RendererKind } },
-    (canvas: HTMLCanvasElement, args, changes) =>
+    {
+      args: {
+        props: options.props,
+        renderer: RendererKind,
+        settings: ThreeRenderer.Settings
+      }
+    },
+    (canvas: HTMLCanvasElement, rawArgs, changes) =>
       Stream.callback<Emitted | RendererReady>((queue) =>
         Effect.gen(function*() {
-          const { backend, renderer } = yield* acquireRenderer(
-            (args as Args<P>).renderer,
-            canvas
-          )
-          renderer.setPixelRatio(globalThis.devicePixelRatio ?? 1)
-          const ready: RendererReady = { _tag: "RendererReady", backend }
-          Queue.offerUnsafe(queue, ready)
-          const scene = new THREE.Scene()
-          const loop = FrameLoop.make(options.mode ?? "on-demand")
-          const threeHost = ThreeHost.make({
-            scene,
-            catalogue: (options.vocabulary ?? Three.Core).catalogue,
-            camera: (options.camera ?? defaultCamera)(),
-            invalidate: loop.invalidate,
-            emit: (event) => {
-              Queue.offerUnsafe(queue, event as Emitted)
-            }
-          })
-          const root = yield* ThreeHost.mount(
-            Root,
-            (args as Args<P>).props,
-            threeHost,
-            loop
-          )
-
-          // HTML props in, as messages to the bridge root.
-          yield* Effect.forkScoped(
-            Stream.runForEach(changes, (next) =>
-              Effect.sync(() =>
-                root.send(
-                  ThreeRoot.RootMessage.ReceivedProps({
-                    props: (next as Args<P>).props
-                  })
-                )
-              ))
-          )
-
-          const resize = () => {
-            const width = canvas.clientWidth
-            const height = canvas.clientHeight
-            if (width === 0 || height === 0) {
-              return
-            }
-            renderer.setSize(width, height, false)
-            const camera = threeHost.service.camera()
-            if (camera instanceof THREE.PerspectiveCamera) {
-              camera.aspect = width / height
-              camera.updateProjectionMatrix()
-            }
-            loop.invalidate()
+          const args = rawArgs as Args<P>
+          const rendering = yield* acquireRenderer(args.renderer, canvas)
+          const { renderer } = rendering
+          ThreeRenderer.applySettings(renderer, args.settings)
+          const ready: RendererReady = {
+            _tag: "RendererReady",
+            backend: rendering.backend
           }
+          Queue.offerUnsafe(queue, ready)
+
+          const first = measure(canvas)
+          const viewport = Viewport.make(first.size, first.dpr)
+          const context = yield* Layer.build(
+            ThreeRuntime.layer({
+              catalogue: (options.vocabulary ?? Three.Core).catalogue,
+              camera: options.camera?.(),
+              mode: options.mode,
+              viewport,
+              emit: (event) => {
+                Queue.offerUnsafe(queue, event as Emitted)
+              }
+            })
+          )
+          const runtime = Context.get(context, ThreeRuntime.Runtime)
+          const { loop, scene, threeHost } = runtime
+
+          // The renderer follows the viewport.
+          const resizeRenderer = (size: Viewport.Size, dpr: number) => {
+            renderer.setPixelRatio(dpr)
+            if (size.width > 0 && size.height > 0) {
+              renderer.setSize(size.width, size.height, false)
+            }
+          }
+          resizeRenderer(first.size, first.dpr)
+          yield* Effect.acquireRelease(
+            Effect.sync(() => viewport.listen(resizeRenderer)),
+            (unlisten) => Effect.sync(unlisten)
+          )
+          // The viewport follows the canvas.
           yield* Effect.acquireRelease(
             Effect.sync(() => {
-              const observer = new ResizeObserver(resize)
+              const observer = new ResizeObserver(() => {
+                const next = measure(canvas)
+                viewport.set(next.size, next.dpr)
+              })
               observer.observe(canvas)
-              resize()
               return observer
             }),
             (observer) => Effect.sync(() => observer.disconnect())
           )
 
-          const ndc = (event: PointerEvent | MouseEvent) => {
+          // Drawing is a step, so a post-processing pipeline can replace it.
+          yield* Effect.acquireRelease(
+            Effect.sync(() =>
+              loop.add(() => {
+                const camera = threeHost.service.camera()
+                if (camera !== undefined) renderer.render(scene, camera)
+              }, { stage: FrameLoop.Render, invalidate: "never" })
+            ),
+            (remove) => Effect.sync(remove)
+          )
+
+          const ndc = (event: PointerEvent) => {
             const rect = canvas.getBoundingClientRect()
             return {
               x: ((event.clientX - rect.left) / rect.width) * 2 - 1,
@@ -217,22 +217,22 @@ export const make = <
             )
           }
 
-          let last = performance.now()
-          let handle = 0
-          const tick = (now: number) => {
-            const delta = Math.min((now - last) / 1000, 0.1)
-            last = now
-            if (loop.advance(delta)) {
-              const camera = threeHost.service.camera()
-              if (camera !== undefined) renderer.render(scene, camera)
-            }
-            handle = requestAnimationFrame(tick)
-          }
-          yield* Effect.acquireRelease(
-            Effect.sync(() => {
-              handle = requestAnimationFrame(tick)
-            }),
-            () => Effect.sync(() => cancelAnimationFrame(handle))
+          const root = yield* Effect.provideContext(
+            Renderer.mount(Root, args.props, scene),
+            Context.add(context, ThreeRenderer.ThreeRenderer, rendering)
+          )
+
+          // HTML props in, as messages to the bridge root; settings applied.
+          yield* Effect.forkScoped(
+            Stream.runForEach(changes, (raw) =>
+              Effect.sync(() => {
+                const next = raw as Args<P>
+                ThreeRenderer.applySettings(renderer, next.settings)
+                loop.invalidate()
+                root.send(
+                  ThreeRoot.RootMessage.ReceivedProps({ props: next.props })
+                )
+              }))
           )
         })
       )
