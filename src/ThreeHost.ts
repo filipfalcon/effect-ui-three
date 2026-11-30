@@ -1,5 +1,16 @@
 /**
- * A `Renderer.Host` for three.js: the host core.
+ * The three.js host for `@effect/ui`, as `OpenTuiHost` is for a terminal.
+ *
+ * - `makeHost`: the `Renderer.Host` over a scene.
+ * - `layer`: the runtime around a scene without a renderer or the DOM: the
+ *   host, a frame loop, the viewport, the default camera and pointer input.
+ * - `layerFromRenderer`: `layer` drawing with a renderer you acquired.
+ * - `layerFromCanvas`: `layerFromRenderer` on a `<canvas>`, with the renderer,
+ *   its size and pointer input wired to the canvas.
+ * - `mount` and `mountEffect`: a three.js app on a canvas. To embed a scene in
+ *   an HTML view, use `ThreeCanvas`.
+ *
+ * The rest of this note is about the host itself.
  *
  * **Nodes are the three.js objects themselves.** Refs and mounts receive the
  * `Mesh`, `Material` or `BufferGeometry` an element renders to, typed per
@@ -36,14 +47,21 @@
  * when the host's Layer closes.
  */
 import type * as Component from "@effect/ui/Component"
+import * as HtmlSubscription from "@effect/ui/html/HtmlSubscription"
 import * as Renderer from "@effect/ui/Renderer"
 import type * as View from "@effect/ui/View"
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Equal from "effect/Equal"
 import * as Layer from "effect/Layer"
+import type * as AsyncResult from "effect/reactivity/AsyncResult"
+import type * as Scope from "effect/Scope"
 import * as THREE from "three"
+import * as FrameLoop from "./FrameLoop.ts"
+import * as Interaction from "./Interaction.ts"
 import * as Three from "./Three.ts"
+import * as ThreeRenderer from "./ThreeRenderer.ts"
+import * as Viewport from "./Viewport.ts"
 
 /** The node `createText` returns. The vocabulary allows no text, so it never shows. */
 export class TextNode {
@@ -259,7 +277,7 @@ interface EventEntry {
   readonly dispatch: Renderer.Dispatch
 }
 
-export const make = (options: MakeOptions): ThreeHost => {
+export const makeHost = (options: MakeOptions): ThreeHost => {
   const catalogue = options.catalogue as Readonly<Record<string, Ctor>>
   const scene = options.scene
   const invalidate = options.invalidate ?? (() => {})
@@ -657,35 +675,410 @@ export const make = (options: MakeOptions): ThreeHost => {
   }
 }
 
+// ---------------------------------------------------------------------------
+// the runtime
+// ---------------------------------------------------------------------------
+
+export interface LayerOptions {
+  /** The catalogue of the vocabulary the scene is written in. */
+  readonly catalogue: Three.Catalogue
+  readonly scene?: THREE.Scene | undefined
+  /** The camera used until an element calls `makeDefault`. */
+  readonly camera?: THREE.Camera | undefined
+  readonly mode?: FrameLoop.RenderMode | undefined
+  /** The viewport to follow. A fresh one at zero size by default. */
+  readonly viewport?: Viewport.ViewportShape | undefined
+  /** Options for pointer input, such as the click distance or a hit filter. */
+  readonly interaction?: Interaction.Options | undefined
+}
+
+export interface RuntimeShape {
+  readonly scene: THREE.Scene
+  readonly threeHost: ThreeHost
+  readonly loop: FrameLoop.FrameLoopShape
+  readonly viewport: Viewport.ViewportShape
+  readonly interaction: Interaction.InteractionShape
+}
+
+/** The parts of a running scene, for whatever drives it: a canvas, a test. */
+export class Runtime extends Context.Service<Runtime, RuntimeShape>()(
+  "@effect/ui-three/ThreeHost/Runtime"
+) {}
+
+/** A camera looking at the origin from 8 units away. */
+export const defaultCamera = (): THREE.Camera => {
+  const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 100)
+  camera.position.set(0, 0, 8)
+  camera.lookAt(0, 0, 0)
+  return camera
+}
+
+/** Fits a perspective camera's aspect to `size`. Other cameras are left as they are. */
+export const fitCamera = (
+  camera: THREE.Camera | undefined,
+  size: Viewport.Size
+): void => {
+  if (
+    camera instanceof THREE.PerspectiveCamera && size.width > 0 &&
+    size.height > 0
+  ) {
+    camera.aspect = size.width / size.height
+    camera.updateProjectionMatrix()
+  }
+}
+
+/** What `layer` provides. */
+export type Services =
+  | Renderer.Renderer
+  | Three.Host
+  | FrameLoop.FrameLoop
+  | Viewport.Viewport
+  | Interaction.Interaction
+  | Runtime
+
 /**
- * Provides `threeHost` as the renderer's host and as the `Three` service, and
- * disposes everything it still owns when the Layer closes.
+ * The runtime around a scene, without a renderer or the DOM: a fresh host, a
+ * frame loop fed by `HtmlSubscription.AnimationFrames`, the viewport, the
+ * default camera fitted to it, and pointer input.
+ *
+ * - The host invalidates the loop at the end of every flush that changed the
+ *   scene.
+ * - A perspective camera that becomes the default, through `makeDefault` or
+ *   as the fallback, gets the viewport's aspect and keeps it as the viewport
+ *   changes.
+ * - Closing the Layer stops the loop and disposes what the host still owns.
  */
-export const layerFrom = (
-  threeHost: ThreeHost
-): Layer.Layer<Renderer.Renderer | Three.Three> =>
+export const layer = (options: LayerOptions): Layer.Layer<Services> =>
   Layer.effectContext(
-    Effect.acquireRelease(
-      Effect.succeed(
-        Context.make(Renderer.Renderer, { host: threeHost.host }).pipe(
-          Context.add(Three.Three, threeHost.service)
-        )
-      ),
-      () => Effect.sync(threeHost.disposeAll)
-    )
+    Effect.gen(function*() {
+      const frames = yield* HtmlSubscription.AnimationFrames
+      const loop = yield* Effect.acquireRelease(
+        Effect.sync(() => FrameLoop.make({ mode: options.mode, frames })),
+        (loop) => Effect.sync(loop.close)
+      )
+      const viewport = options.viewport ?? Viewport.make()
+      const scene = options.scene ?? new THREE.Scene()
+      const fit = (camera: THREE.Camera | undefined) => {
+        fitCamera(camera, viewport.size())
+        loop.invalidate()
+      }
+      const threeHost = makeHost({
+        scene,
+        catalogue: options.catalogue,
+        camera: options.camera ?? defaultCamera(),
+        invalidate: loop.invalidate,
+        onCameraChange: fit
+      })
+      fit(threeHost.service.camera())
+      yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          viewport.listen(() => fit(threeHost.service.camera()))
+        ),
+        (unlisten) => Effect.sync(unlisten)
+      )
+      yield* Effect.addFinalizer(() => Effect.sync(threeHost.disposeAll))
+      const interaction = yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          Interaction.make({
+            ...options.interaction,
+            scene,
+            camera: threeHost.service.camera,
+            events: threeHost.events,
+            loop,
+            viewport
+          })
+        ),
+        (interaction) => Effect.sync(interaction.close)
+      )
+      return Context.make(Renderer.Renderer, { host: threeHost.host }).pipe(
+        Context.add(Three.Host, threeHost.service),
+        Context.add(FrameLoop.FrameLoop, loop),
+        Context.add(Viewport.Viewport, viewport),
+        Context.add(Interaction.Interaction, interaction),
+        Context.add(Runtime, { scene, threeHost, loop, viewport, interaction })
+      )
+    })
   )
 
-/** A Layer with a fresh host for `options`. */
-export const layer = (
-  options: MakeOptions
-): Layer.Layer<Renderer.Renderer | Three.Three> =>
-  Layer.unwrap(Effect.sync(() => layerFrom(make(options))))
+/**
+ * `layer` drawing with a renderer someone else acquired: it follows the
+ * viewport's size and draws in a step in `FrameLoop.Render`, which
+ * post-processing can replace. It provides the renderer as `ThreeRenderer`.
+ * It touches no DOM, so it suits an offscreen canvas or a headless renderer.
+ */
+export const layerFromRenderer = (
+  rendering: ThreeRenderer.ThreeRendererShape,
+  options: LayerOptions
+): Layer.Layer<Services | ThreeRenderer.ThreeRenderer> =>
+  Layer.effectContext(
+    Effect.gen(function*() {
+      const context = yield* Layer.build(layer(options))
+      const { loop, scene, threeHost, viewport } = Context.get(
+        context,
+        Runtime
+      )
+      const { renderer } = rendering
+      const resize = (size: Viewport.Size, dpr: number) => {
+        renderer.setPixelRatio(dpr)
+        if (size.width > 0 && size.height > 0) {
+          renderer.setSize(size.width, size.height, false)
+        }
+      }
+      resize(viewport.size(), viewport.dpr())
+      yield* Effect.acquireRelease(
+        Effect.sync(() => viewport.listen(resize)),
+        (unlisten) => Effect.sync(unlisten)
+      )
+      yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          loop.add(() => {
+            const camera = threeHost.service.camera()
+            if (camera !== undefined) renderer.render(scene, camera)
+          }, { stage: FrameLoop.Render, invalidate: "never" })
+        ),
+        (remove) => Effect.sync(remove)
+      )
+      return Context.add(context, ThreeRenderer.ThreeRenderer, rendering)
+    })
+  )
+
+// ---------------------------------------------------------------------------
+// a canvas
+// ---------------------------------------------------------------------------
+
+const inputTypes: ReadonlyArray<Interaction.InputType> = [
+  "pointerdown",
+  "pointerup",
+  "pointercancel",
+  "pointermove",
+  "pointerleave",
+  "click",
+  "dblclick",
+  "contextmenu",
+  "wheel"
+]
+
+const pointerTypeOf = (type: string): Three.PointerType =>
+  type === "mouse" || type === "touch" || type === "pen" ? type : ""
+
+/** A DOM pointer, mouse or wheel event as `PointerInput`, positioned over `size`. */
+const inputOf = (
+  type: Interaction.InputType,
+  event: MouseEvent,
+  size: Viewport.Size
+): Interaction.PointerInput => {
+  const pointer = event as Partial<PointerEvent>
+  const wheel = event as Partial<WheelEvent>
+  return {
+    type,
+    ndc: {
+      x: (event.offsetX / size.width) * 2 - 1,
+      y: -(event.offsetY / size.height) * 2 + 1
+    },
+    pointerId: pointer.pointerId ?? 1,
+    pointerType: pointerTypeOf(pointer.pointerType ?? "mouse"),
+    button: event.button,
+    buttons: event.buttons,
+    shift: event.shiftKey,
+    ctrl: event.ctrlKey,
+    alt: event.altKey,
+    meta: event.metaKey,
+    deltaX: wheel.deltaX,
+    deltaY: wheel.deltaY,
+    deltaZ: wheel.deltaZ,
+    prevent: () => event.preventDefault()
+  }
+}
+
+/** Frames from `canvas`'s window, as `BrowserHost` gives a page its own. */
+const framesOf = (
+  canvas: HTMLCanvasElement
+): HtmlSubscription.AnimationFrames => {
+  const view = canvas.ownerDocument.defaultView
+  return {
+    now: () => view?.performance.now() ?? 0,
+    listen: (listener) => {
+      if (view === null || typeof view.requestAnimationFrame !== "function") {
+        return () => {}
+      }
+      const frame = (time: number) => {
+        id = view.requestAnimationFrame(frame)
+        listener(time)
+      }
+      let id = view.requestAnimationFrame(frame)
+      return () => view.cancelAnimationFrame(id)
+    }
+  }
+}
+
+/** The canvas's size in CSS pixels and the device pixel ratio. */
+const measureCanvas = (canvas: HTMLCanvasElement) => ({
+  size: { width: canvas.clientWidth, height: canvas.clientHeight },
+  dpr: globalThis.devicePixelRatio ?? 1
+})
+
+export interface CanvasOptions {
+  /**
+   * The vocabulary the scene is written in, whose catalogue the host
+   * constructs from. `Three.Core` by default.
+   */
+  readonly vocabulary?: Three.Vocabulary<any> | undefined
+  /** Which renderer draws. `"webgl"` by default. */
+  readonly renderer?: ThreeRenderer.RendererKind | undefined
+  readonly settings?: ThreeRenderer.Settings | undefined
+  /** The camera used until the scene marks one with `makeDefault`. */
+  readonly camera?: THREE.Camera | undefined
+  readonly mode?: FrameLoop.RenderMode | undefined
+  readonly interaction?: Interaction.Options | undefined
+}
 
 /**
- * Mounts `component` into the host's scene with the host provided. Anything
- * else the tree needs, such as a `FrameLoop`, comes from the caller. The
- * tree, and the host's Layer, live until the caller's Scope closes.
+ * `layerFromRenderer` on a `<canvas>`: it acquires the renderer from
+ * `ThreeRenderer.RendererFactory`, keeps the `Viewport` in step with the
+ * canvas through a `ResizeObserver`, and feeds `Interaction` the canvas's
+ * pointer events. Frames come from the `HtmlSubscription.AnimationFrames` in
+ * context, as in a page under `BrowserHost`, or else from the canvas's
+ * window. A handled press captures the pointer, so a drag that leaves
+ * the canvas still reaches its element. Fails with `RendererUnavailable` when
+ * the renderer can't start, such as WebGPU in a browser without it.
  */
+export const layerFromCanvas = (
+  canvas: HTMLCanvasElement,
+  options?: CanvasOptions | undefined
+): Layer.Layer<
+  Services | ThreeRenderer.ThreeRenderer,
+  ThreeRenderer.RendererUnavailable
+> =>
+  Layer.effectContext(
+    Effect.gen(function*() {
+      const kind = options?.renderer ?? "webgl"
+      const factory = yield* ThreeRenderer.RendererFactory
+      const rendering = yield* factory.acquire(kind, canvas).pipe(
+        Effect.mapError((reason) =>
+          new ThreeRenderer.RendererUnavailable({ renderer: kind, reason })
+        )
+      )
+      ThreeRenderer.applySettings(rendering.renderer, options?.settings ?? {})
+      const first = measureCanvas(canvas)
+      const viewport = Viewport.make(first.size, first.dpr)
+      // In a page, the page's frames; on their own, the canvas's window's.
+      const provided = yield* HtmlSubscription.AnimationFrames
+      const frames =
+        provided === HtmlSubscription.AnimationFrames.defaultValue()
+          ? framesOf(canvas)
+          : provided
+      const context = yield* Layer.build(
+        layerFromRenderer(rendering, {
+          catalogue: (options?.vocabulary ?? Three.Core).catalogue,
+          camera: options?.camera,
+          mode: options?.mode,
+          interaction: options?.interaction,
+          viewport
+        })
+      ).pipe(Effect.provideService(HtmlSubscription.AnimationFrames, frames))
+      const runtime = Context.get(context, Runtime)
+      if (typeof ResizeObserver === "function") {
+        yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            const observer = new ResizeObserver(() => {
+              const next = measureCanvas(canvas)
+              viewport.set(next.size, next.dpr)
+            })
+            observer.observe(canvas)
+            return observer
+          }),
+          (observer) => Effect.sync(() => observer.disconnect())
+        )
+      }
+      for (const type of inputTypes) {
+        const listener = (event: Event) => {
+          const handled = runtime.interaction.input(
+            inputOf(type, event as MouseEvent, viewport.size())
+          )
+          if (type === "pointerdown" && handled) {
+            canvas.setPointerCapture?.((event as PointerEvent).pointerId)
+          }
+        }
+        // Not passive, so a wheel handler with `preventDefault` can stop scrolling.
+        const listenerOptions = { passive: false }
+        yield* Effect.acquireRelease(
+          Effect.sync(() =>
+            canvas.addEventListener(type, listener, listenerOptions)
+          ),
+          () => Effect.sync(() => canvas.removeEventListener(type, listener))
+        )
+      }
+      factory.onStart?.(runtime)
+      return context
+    })
+  )
+
+// ---------------------------------------------------------------------------
+// mounting
+// ---------------------------------------------------------------------------
+
+/** Options accepted by {@link mount} and {@link mountEffect}. */
+export interface MountOptions<
+  V extends View.Elements,
+  RF = never,
+  Events = unknown
+> extends CanvasOptions {
+  readonly key?: string | undefined
+  readonly onEmit?: ((event: Events) => void) | undefined
+  readonly fallback?:
+    | ((
+      failure: AsyncResult.Failure<never, unknown>,
+      h: View.WithTags<never, {}, V>
+    ) => View.Content<never, RF>)
+    | undefined
+  readonly query?: Renderer.QueryOptions | undefined
+}
+
+/**
+ * Mounts `component` as a three.js app on `canvas`, over `layerFromCanvas`,
+ * and returns its root. It lives until the caller's Scope closes. To embed a
+ * scene in an HTML view instead, use `ThreeCanvas`.
+ */
+export const mountEffect = <
+  Name extends string,
+  Props,
+  Model,
+  Msg,
+  Events,
+  R,
+  V extends View.Elements,
+  RF = never
+>(
+  component: Component.Members<Name, Props, Model, Msg, Events, R, V, any>,
+  props: Props,
+  canvas: HTMLCanvasElement,
+  options?: MountOptions<V, RF, Events> | undefined
+): Effect.Effect<
+  Renderer.Root<Model, Msg, Props>,
+  ThreeRenderer.RendererUnavailable,
+  | Exclude<
+    R | RF,
+    Services | ThreeRenderer.ThreeRenderer | Renderer.HostOf<V>
+  >
+  | Scope.Scope
+> =>
+  Effect.gen(function*() {
+    const context = yield* Layer.build(layerFromCanvas(canvas, options))
+    const runtime = Context.get(context, Runtime)
+    return yield* Effect.provideContext(
+      Renderer.mount(component, props, runtime.scene, {
+        key: options?.key,
+        onEmit: options?.onEmit,
+        fallback: options?.fallback,
+        query: options?.query,
+        // A three.js app has no document head of its own.
+        head: false
+      }),
+      context
+    )
+  }) as any
+
+/** {@link mountEffect} as a Layer, for `Layer.launch`. */
 export const mount = <
   Name extends string,
   Props,
@@ -693,16 +1086,18 @@ export const mount = <
   Msg,
   Events,
   R,
-  V extends View.Elements
+  V extends View.Elements,
+  RF = never
 >(
   component: Component.Members<Name, Props, Model, Msg, Events, R, V, any>,
   props: Props,
-  threeHost: ThreeHost
-) =>
-  Effect.gen(function*() {
-    const context = yield* Layer.build(layerFrom(threeHost))
-    return yield* Effect.provideContext(
-      Renderer.mount(component, props, threeHost.service.scene),
-      context
-    )
-  })
+  canvas: HTMLCanvasElement,
+  options?: MountOptions<V, RF, Events> | undefined
+): Layer.Layer<
+  never,
+  ThreeRenderer.RendererUnavailable,
+  Exclude<
+    R | RF,
+    Services | ThreeRenderer.ThreeRenderer | Renderer.HostOf<V>
+  >
+> => Layer.effectDiscard(mountEffect(component, props, canvas, options))

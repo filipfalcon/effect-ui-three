@@ -1,8 +1,46 @@
-# effect-ui-three
+# `@effect/ui-three`
 
-A three.js host and vocabulary for [Effect UI](https://github.com/Effect-TS/ui).
-You write a scene graph as Effect UI components, the way Threlte does for
-Svelte and React Three Fiber does for React:
+three.js vocabulary, host, runtime, pointer input, Commands, Subscriptions
+and test harnesses for building 3D scenes with
+[`@effect/ui`](https://github.com/Effect-TS/ui). You write a scene graph as
+Effect UI components, the way Threlte does for Svelte and React Three Fiber
+does for React. The package follows the layout of `@effect/ui-opentui`, so it
+can move into Effect UI as one.
+
+## Requirements
+
+- Peer dependencies: `effect`, `@effect/ui`, `three` (`^0.187.0`)
+- Runtime: a browser with WebGL, or WebGPU for `renderer: "webgpu"`. Tests run
+  in Node without either.
+
+## Modules
+
+- `Three`: `Three.component`, `Three.H`, `Three.ref`, `Three.make(catalogue)`
+  with the default catalogue `Three.core`, typed props, plain-data pointer
+  payloads, and `Three.Host`
+- `ThreeHost`: `makeHost`, `layer`, `layerFromRenderer`, `layerFromCanvas`,
+  `mount` and `mountEffect`
+- `ThreeCanvas`: `make` and `view`, to embed a scene in an HTML view
+- `ThreeCommand`: ref Commands (`measure`, `project`, `lookAt`) and
+  `invalidate`
+- `ThreeSubscription`: `onResize` and `onPointerMissed`
+- `FrameLoop`: per-frame steps in stages, render modes, and `FrameLoop.step`
+- `Interaction`: pointer input without the DOM: raycasting, hover, capture
+  and clicks
+- `Viewport`: the surface's size and pixel ratio
+- `ThreeRenderer`: the renderer as a service, `RendererFactory`, and live
+  settings
+- `@effect/ui-three/All`: a vocabulary of every class `three` exports that
+  can be a tag
+- `@effect/ui-three/testing`: `ThreeTest` (mounts a scene with no renderer
+  and no DOM, with frames to fire), `ThreePlay` (pointer steps against a real
+  raycast) and `TestThreeRenderer` (a renderer that draws nothing, for a
+  canvas's real mount in a DOM)
+
+## Example
+
+See [`example/`](example) for an HTML app that embeds a scene of spinning,
+clickable cubes:
 
 ```ts
 const Spinners = Three.component({
@@ -70,22 +108,26 @@ Type-check the project:
 pnpm check
 ```
 
-## Layout
+## Mounting
 
-| Path                                                   | What it is                                                                                                                                                                                                                                          |
-| ------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`src/Three.ts`](src/Three.ts)                         | Vocabulary: `Three.make(catalogue)`, the default catalogue `Three.core`, and the `Three` host service. Props are typed from the instance (`[x, y, z]` for a `Vector3`, a colour string for a `Color`), and pointer events exist only on `Object3D`s |
-| [`src/All.ts`](src/All.ts)                             | A vocabulary of every class `three` exports that can be a tag. It imports all of three.js, so it suits prototyping, not app bundles                                                                                                                 |
-| [`src/ThreeHost.ts`](src/ThreeHost.ts)                 | The `Renderer.Host`. It keeps a logical tree beside the scene graph, uses Threlte's prop setters and attach rules, disposes nodes in `commit`, and keeps the elements' pointer handlers                                                             |
-| [`src/Interaction.ts`](src/Interaction.ts)             | Pointer input without the DOM: raycasting, hover, capture, clicks and coalesced moves, fed positions or rays                                                                                                                                        |
-| [`src/testing/ThreePlay.ts`](src/testing/ThreePlay.ts) | Pointer steps for tests against a real raycast: `click`, `hover`, `drag` by object name                                                                                                                                                             |
-| [`src/FrameLoop.ts`](src/FrameLoop.ts)                 | Per-frame steps in stages, outside the Elm loop, and the render modes. `FrameLoop.step` defines a mount that runs a step on its node every frame, like Threlte's `useTask` or React Three Fiber's `useFrame`                                        |
-| [`src/ThreeRuntime.ts`](src/ThreeRuntime.ts)           | The runtime around a scene as one Layer: the host, a frame loop fed by `AnimationFrames`, the viewport and the fitted default camera. It uses no DOM                                                                                                |
-| [`src/Viewport.ts`](src/Viewport.ts)                   | The size and pixel ratio of the surface, as a service                                                                                                                                                                                               |
-| [`src/ThreeSubscription.ts`](src/ThreeSubscription.ts) | `onResize`, which brings the viewport's size into a Model, and `onPointerMissed` for clicks no element gets                                                                                                                                         |
-| [`src/ThreeRenderer.ts`](src/ThreeRenderer.ts)         | The renderer as a service, and the settings that may change while it runs                                                                                                                                                                           |
-| [`src/ThreeCanvas.ts`](src/ThreeCanvas.ts)             | Embedding in HTML: `ThreeCanvas.make` and `ThreeCanvas.view` mount a scene component on a `<canvas>`, typed by the scene's props, events and services                                                                                               |
-| [`example/`](example)                                  | An HTML app that embeds a scene of spinning, clickable cubes                                                                                                                                                                                        |
+There are two ways to put a scene on screen:
+
+- **A three.js app** on a canvas of its own, with no HTML view around it.
+  This is the counterpart of `OpenTuiHost.mount`:
+
+  ```ts
+  const canvas = document.querySelector("canvas")!
+  Layer.launch(ThreeHost.mount(Spinners, { count: 3, speed: 1 }, canvas))
+    .pipe(Effect.runFork)
+  ```
+
+- **A scene embedded in an HTML view**, with `ThreeCanvas` (see
+  [Embedding](#embedding)).
+
+Both run on `ThreeHost.layerFromCanvas`, which takes the renderer from
+`ThreeRenderer.RendererFactory`. Under it are `layerFromRenderer`, for a
+renderer you acquired, and `layer`, with no renderer and no DOM. `ThreeTest`
+mounts on `layer`.
 
 ## What works
 
@@ -123,8 +165,8 @@ refs are all derived from the catalogue's type. The type tests in
   `Three.component` and `Three.ref` belong to the core vocabulary.
 - **`Three.make(catalogue)`** makes a vocabulary from any catalogue. Spread
   `Three.core` and add classes from `three/addons` or your own. Give the host
-  the same catalogue, either as `catalogue` on `ThreeHost.make` or as
-  `vocabulary` on `ThreeCanvas`:
+  the same catalogue, as `vocabulary` on `ThreeHost.mount`, `ThreeCanvas` or
+  `ThreeTest`, or as `catalogue` on `ThreeHost.layer`:
 
   ```ts
   class Spinner extends THREE.Group {
@@ -142,7 +184,7 @@ refs are all derived from the catalogue's type. The type tests in
 - **Reserved names.** A tag may not use a name `h` already has: `text`,
   `props`, `el`, `id`, `isRunning`, `lazy`, `keepAlive`, `queries` or `reads`.
   `text`, for one, would replace `h.text`.
-- **`effect-ui-three/All`** has a tag for every class `three` exports that can
+- **`@effect/ui-three/All`** has a tag for every class `three` exports that can
   be one. It finds them by scanning the exports, so it imports all of
   three.js.
 - **Props** accept what the setters take. Fields that aren't props are left
@@ -199,10 +241,10 @@ rules below are pinned by [`test/HostConformance.test.ts`](test/HostConformance.
 
 ## Runtime
 
-`ThreeRuntime.layer` provides everything that runs over time around a scene:
-the host, the frame loop, the viewport and the default camera. It uses no
-DOM, so tests run it with `TestAnimationFrames`. `ThreeCanvas` adds the parts
-that need the DOM. The rules below are pinned by
+`ThreeHost.layer` provides everything that runs over time around a scene: the
+host, the frame loop, the viewport, the default camera and pointer input. It
+uses no DOM, so `ThreeTest` runs it with frames of its own.
+`ThreeHost.layerFromCanvas` adds the parts that need the DOM. The rules below are pinned by
 [`test/FrameLoop.test.ts`](test/FrameLoop.test.ts) and
 [`test/Runtime.test.ts`](test/Runtime.test.ts). The example app was also
 checked by hand in a browser, with frames from the browser host's
@@ -288,8 +330,7 @@ drags were also checked by hand in the example app in a browser.
 Tests click through a real raycast with `ThreePlay`:
 
 ```ts
-const { runtime } = yield * ThreeRuntime.mount(Scene, {}, options)
-const play = ThreePlay.make(runtime)
+const { play } = yield * ThreeTest.mount(Scene, {})
 play.click("cube-2") // fails if nothing handles it, or something covers it
 play.hover("cube-0")
 play.drag("handle", { x: 0.5, y: 0 })
@@ -330,6 +371,33 @@ time in Node, without any GPU work:
 Animating through the Model works, and at moderate scale it fits a 16.7 ms
 frame. It costs 4–6× more than a frame step and allocates a full view on
 every frame.
+
+## Commands
+
+`ThreeCommand` reads and acts on the object an element renders to, as
+`OpenTuiCommand` does for a terminal. Name the element with `Three.ref` and
+`.ref(...)`, run the Command from `update`, and its result comes back as a
+message:
+
+```ts
+const Cube = Three.ref("Cube", "mesh")
+
+// in a view
+h.mesh.ref(Cube).children(h.boxGeometry)
+
+// in update
+$.run(ThreeCommand.project(Cube, (at) => Message.PlacedLabel({ at })))
+```
+
+- `measure` gives the object's bounds in world space.
+- `project` gives where its center is on screen, in CSS pixels, to place an
+  HTML label over it.
+- `lookAt` turns it to face a point.
+- `invalidate` asks for a frame after a change outside the view.
+
+Results are plain data. A ref whose element isn't rendered gives
+`Option.none()` or `{ found: false }`. The rules are pinned by
+[`test/ThreeCommand.test.ts`](test/ThreeCommand.test.ts).
 
 ## Embedding
 
@@ -375,8 +443,8 @@ example app was also checked by hand in a browser.
   no DevTools time travel.
 - **Server and tests.** Mounts don't run on the server or in `HtmlScene`, so
   the canvas renders empty there. `HtmlScene` tests the page with
-  `expectMount` and `mounted`. `ThreeCanvas.RendererFactory` swaps the
-  renderer, for a test that runs the real mount.
+  `expectMount` and `mounted`. `TestThreeRenderer` swaps the renderer for one
+  that draws nothing, for a test that runs the real mount in a DOM.
 
 ## Open questions for `@effect/ui`
 

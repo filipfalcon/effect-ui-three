@@ -11,7 +11,7 @@
  * `meshPhysicalMaterial`, `lOD`.
  *
  * ```ts
- * import { All } from "effect-ui-three/All"
+ * import { All } from "@effect/ui-three/All"
  *
  * const Scene = All.component({ ... })
  * ThreeCanvas.make("Scene", { props, scene: Scene, vocabulary: All })

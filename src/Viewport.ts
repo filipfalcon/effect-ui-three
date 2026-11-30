@@ -27,8 +27,14 @@ export interface ViewportShape {
 }
 
 export class Viewport extends Context.Service<Viewport, ViewportShape>()(
-  "effect-ui-three/Viewport"
+  "@effect/ui-three/Viewport"
 ) {}
+
+declare module "@effect/ui/Command" {
+  interface FrameworkServices {
+    readonly ThreeViewport: Viewport
+  }
+}
 
 export const make = (
   initial: Size = { width: 0, height: 0 },

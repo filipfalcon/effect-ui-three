@@ -1,7 +1,8 @@
 /**
  * Embeds a three.js scene in an HTML view: a mount on `<canvas>` that mounts
  * the scene component as a second root on the three host, the analogue of
- * Threlte's `<Canvas>`.
+ * Threlte's `<Canvas>`. For a three.js app with no HTML around it, use
+ * `ThreeHost.mount` instead.
  *
  * ```ts
  * const SpinnersCanvas = ThreeCanvas.make("SpinnersCanvas", Spinners)
@@ -22,12 +23,10 @@
  *   `setProps`; its events come out through the root's `onEmit`.
  * - **Failures.** A scene that crashes fails the mount, which fails the HTML
  *   component that rendered the canvas, as any failed mount does. A renderer
- *   that can't start, such as WebGPU in a browser without it, is reported as
- *   `RendererUnavailable`, so the page can offer another.
- * - **The DOM part only.** The canvas acquires the renderer, keeps the
- *   `Viewport` in step with the canvas, adds a step in `FrameLoop.Render`
- *   that draws, and feeds `Interaction` the canvas's pointer events.
- *   Everything else is `ThreeRuntime.layer`.
+ *   that can't start is reported as `RendererUnavailable`, so the page can
+ *   offer another.
+ * - **The canvas is `ThreeHost.layerFromCanvas`**, which wires the renderer,
+ *   the viewport and pointer input to it.
  *
  * The scene is its own root: it inherits the page's services, but has its
  * own query cache and log session, and no DevTools time travel. Share state
@@ -45,15 +44,13 @@ import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import * as Queue from "effect/Queue"
-import type * as Scope from "effect/Scope"
 import * as Stream from "effect/Stream"
-import * as THREE from "three"
-import * as FrameLoop from "./FrameLoop.ts"
+import type * as THREE from "three"
+import type * as FrameLoop from "./FrameLoop.ts"
 import type * as Interaction from "./Interaction.ts"
-import * as Three from "./Three.ts"
+import type * as Three from "./Three.ts"
+import * as ThreeHost from "./ThreeHost.ts"
 import * as ThreeRenderer from "./ThreeRenderer.ts"
-import * as ThreeRuntime from "./ThreeRuntime.ts"
-import * as Viewport from "./Viewport.ts"
 
 export const RendererKind = ThreeRenderer.RendererKind
 export type RendererKind = ThreeRenderer.RendererKind
@@ -95,121 +92,6 @@ export interface Args<Props> {
 }
 
 // ---------------------------------------------------------------------------
-// renderers
-// ---------------------------------------------------------------------------
-
-export interface RendererFactoryShape {
-  /** Starts a renderer of `kind` on `canvas`, or fails with why it can't. */
-  readonly acquire: (
-    kind: RendererKind,
-    canvas: HTMLCanvasElement
-  ) => Effect.Effect<ThreeRenderer.ThreeRendererShape, string, Scope.Scope>
-  /** Called with the runtime once the scene is mounted, for tests and tools. */
-  readonly onStart?:
-    | ((runtime: ThreeRuntime.RuntimeShape) => void)
-    | undefined
-}
-
-const reasonOf = (error: unknown) =>
-  error instanceof Error ? error.message : String(error)
-
-/** three.js's WebGL and WebGPU renderers. */
-export const browserRenderers: RendererFactoryShape = {
-  acquire: (kind, canvas) =>
-    Effect.acquireRelease(
-      kind === "webgl"
-        ? Effect.try({
-          try: (): ThreeRenderer.ThreeRendererShape => ({
-            renderer: new THREE.WebGLRenderer({
-              canvas,
-              antialias: true
-            }) as unknown as ThreeRenderer.AnyRenderer,
-            backend: "WebGL"
-          }),
-          catch: reasonOf
-        })
-        : Effect.tryPromise({
-          try: async (): Promise<ThreeRenderer.ThreeRendererShape> => {
-            // Loaded on demand, so a WebGL page never downloads the WebGPU build.
-            const { WebGPURenderer } = await import("three/webgpu")
-            const renderer = new WebGPURenderer({ canvas, antialias: true })
-            // WebGPU needs its device before the first `render`.
-            await renderer.init()
-            return {
-              renderer: renderer as unknown as ThreeRenderer.AnyRenderer,
-              backend: (renderer.backend as { isWebGPUBackend?: boolean })
-                  .isWebGPUBackend === true
-                ? "WebGPU"
-                : "WebGL 2 (WebGPU fallback)"
-            }
-          },
-          catch: reasonOf
-        }),
-      ({ renderer }) => Effect.sync(() => renderer.dispose())
-    )
-}
-
-/** Where canvases get their renderers: three.js's by default, a stub in tests. */
-export const RendererFactory = Context.Reference<RendererFactoryShape>(
-  "effect-ui-three/ThreeCanvas/RendererFactory",
-  { defaultValue: () => browserRenderers }
-)
-
-// ---------------------------------------------------------------------------
-// pointer input
-// ---------------------------------------------------------------------------
-
-const inputTypes: ReadonlyArray<Interaction.InputType> = [
-  "pointerdown",
-  "pointerup",
-  "pointercancel",
-  "pointermove",
-  "pointerleave",
-  "click",
-  "dblclick",
-  "contextmenu",
-  "wheel"
-]
-
-const pointerTypeOf = (type: string): Three.PointerType =>
-  type === "mouse" || type === "touch" || type === "pen" ? type : ""
-
-/** A DOM pointer, mouse or wheel event as `PointerInput`, positioned over `size`. */
-const inputOf = (
-  type: Interaction.InputType,
-  event: MouseEvent,
-  size: Viewport.Size
-): Interaction.PointerInput => {
-  const pointer = event as Partial<PointerEvent>
-  const wheel = event as Partial<WheelEvent>
-  return {
-    type,
-    ndc: {
-      x: (event.offsetX / size.width) * 2 - 1,
-      y: -(event.offsetY / size.height) * 2 + 1
-    },
-    pointerId: pointer.pointerId ?? 1,
-    pointerType: pointerTypeOf(pointer.pointerType ?? "mouse"),
-    button: event.button,
-    buttons: event.buttons,
-    shift: event.shiftKey,
-    ctrl: event.ctrlKey,
-    alt: event.altKey,
-    meta: event.metaKey,
-    deltaX: wheel.deltaX,
-    deltaY: wheel.deltaY,
-    deltaZ: wheel.deltaZ,
-    prevent: () => event.preventDefault()
-  }
-}
-
-/** The canvas's size in CSS pixels and the device pixel ratio. */
-const measure = (canvas: HTMLCanvasElement) => ({
-  size: { width: canvas.clientWidth, height: canvas.clientHeight },
-  dpr: globalThis.devicePixelRatio ?? 1
-})
-
-// ---------------------------------------------------------------------------
 // the mount
 // ---------------------------------------------------------------------------
 
@@ -226,7 +108,7 @@ export interface Options {
 }
 
 /** What the canvas provides to the scene, so it isn't required from the page. */
-export type Provided = ThreeRuntime.Services | ThreeRenderer.ThreeRenderer
+export type Provided = ThreeHost.Services | ThreeRenderer.ThreeRenderer
 
 /**
  * Defines the mount that embeds `scene`. Issue it with `ThreeCanvas.view`, or
@@ -268,107 +150,39 @@ export const make = <
       Stream.callback<Report<Events>, never, any>((queue) =>
         Effect.gen(function*() {
           const args = rawArgs as unknown as Args<Props>
-          const factory = yield* RendererFactory
-          const rendering = yield* factory.acquire(args.renderer, canvas).pipe(
-            Effect.map((r): ThreeRenderer.ThreeRendererShape | undefined => r),
-            Effect.catch((reason) =>
+          const context = yield* Layer.build(
+            ThreeHost.layerFromCanvas(canvas, {
+              vocabulary: options?.vocabulary,
+              renderer: args.renderer,
+              settings: args.settings,
+              camera: options?.camera?.(),
+              mode: options?.mode,
+              interaction: options?.interaction
+            })
+          ).pipe(
+            Effect.map((context) => context as typeof context | undefined),
+            Effect.catchTag("RendererUnavailable", (error) =>
               Effect.sync(() => {
                 const unavailable: RendererUnavailable = {
                   _tag: "RendererUnavailable",
-                  renderer: args.renderer,
-                  reason
+                  renderer: error.renderer,
+                  reason: error.reason
                 }
                 Queue.offerUnsafe(queue, unavailable)
                 return undefined
-              })
-            )
+              }))
           )
-          if (rendering === undefined) return
-          const { renderer } = rendering
-          ThreeRenderer.applySettings(renderer, args.settings)
+          if (context === undefined) return
+          const rendering = Context.get(context, ThreeRenderer.ThreeRenderer)
+          const runtime = Context.get(context, ThreeHost.Runtime)
           const ready: RendererReady = {
             _tag: "RendererReady",
             backend: rendering.backend
           }
           Queue.offerUnsafe(queue, ready)
 
-          const first = measure(canvas)
-          const viewport = Viewport.make(first.size, first.dpr)
-          const context = yield* Layer.build(
-            ThreeRuntime.layer({
-              catalogue: (options?.vocabulary ?? Three.Core).catalogue,
-              camera: options?.camera?.(),
-              mode: options?.mode,
-              viewport,
-              interaction: options?.interaction
-            })
-          )
-          const runtime = Context.get(context, ThreeRuntime.Runtime)
-          const { loop, scene: threeScene, threeHost } = runtime
-
-          // The renderer follows the viewport.
-          const resizeRenderer = (size: Viewport.Size, dpr: number) => {
-            renderer.setPixelRatio(dpr)
-            if (size.width > 0 && size.height > 0) {
-              renderer.setSize(size.width, size.height, false)
-            }
-          }
-          resizeRenderer(first.size, first.dpr)
-          yield* Effect.acquireRelease(
-            Effect.sync(() => viewport.listen(resizeRenderer)),
-            (unlisten) => Effect.sync(unlisten)
-          )
-          // The viewport follows the canvas.
-          if (typeof ResizeObserver === "function") {
-            yield* Effect.acquireRelease(
-              Effect.sync(() => {
-                const observer = new ResizeObserver(() => {
-                  const next = measure(canvas)
-                  viewport.set(next.size, next.dpr)
-                })
-                observer.observe(canvas)
-                return observer
-              }),
-              (observer) => Effect.sync(() => observer.disconnect())
-            )
-          }
-
-          // Drawing is a step, so a post-processing pipeline can replace it.
-          yield* Effect.acquireRelease(
-            Effect.sync(() =>
-              loop.add(() => {
-                const camera = threeHost.service.camera()
-                if (camera !== undefined) renderer.render(threeScene, camera)
-              }, { stage: FrameLoop.Render, invalidate: "never" })
-            ),
-            (remove) => Effect.sync(remove)
-          )
-
-          // Pointer input, for `Interaction` to raycast.
-          for (const type of inputTypes) {
-            const listener = (event: Event) => {
-              const handled = runtime.interaction.input(
-                inputOf(type, event as MouseEvent, viewport.size())
-              )
-              // A handled press captures the pointer, so a drag that leaves
-              // the canvas still reaches the element.
-              if (type === "pointerdown" && handled) {
-                canvas.setPointerCapture?.((event as PointerEvent).pointerId)
-              }
-            }
-            // Not passive, so a wheel handler with `preventDefault` can stop scrolling.
-            const listenerOptions = { passive: false }
-            yield* Effect.acquireRelease(
-              Effect.sync(() =>
-                canvas.addEventListener(type, listener, listenerOptions)
-              ),
-              () =>
-                Effect.sync(() => canvas.removeEventListener(type, listener))
-            )
-          }
-
           const root = yield* Effect.provideContext(
-            Renderer.mount(scene, args.props, threeScene, {
+            Renderer.mount(scene, args.props, runtime.scene, {
               key: name,
               // The page owns the document's head.
               head: false,
@@ -387,17 +201,16 @@ export const make = <
                 return h.el("group")
               }
             }),
-            Context.add(context, ThreeRenderer.ThreeRenderer, rendering)
+            context
           )
-          factory.onStart?.(runtime)
 
           // New props and settings, as the page renders them.
           yield* Effect.forkScoped(
             Stream.runForEach(changes, (raw) =>
               Effect.sync(() => {
                 const next = raw as unknown as Args<Props>
-                ThreeRenderer.applySettings(renderer, next.settings)
-                loop.invalidate()
+                ThreeRenderer.applySettings(rendering.renderer, next.settings)
+                runtime.loop.invalidate()
                 root.setProps(next.props)
               }))
           )

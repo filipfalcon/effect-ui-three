@@ -13,11 +13,9 @@
 import { UiSchema } from "@effect/ui"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import * as THREE from "three"
 import { Spin } from "../example/Spinners.ts"
-import * as FrameLoop from "../src/FrameLoop.ts"
+import * as ThreeTest from "../src/testing/ThreeTest.ts"
 import * as Three from "../src/Three.ts"
-import * as ThreeHost from "../src/ThreeHost.ts"
 
 const N = Number(process.env.FRAME_COST_N ?? 500)
 const FRAMES = 60
@@ -71,16 +69,6 @@ const ElmSpinners = Three.component({
     )
 })
 
-const makeHost = () => {
-  const loop = FrameLoop.make()
-  const threeHost = ThreeHost.make({
-    scene: new THREE.Scene(),
-    catalogue: Three.core,
-    invalidate: loop.invalidate
-  })
-  return { loop, threeHost }
-}
-
 const report = (label: string, ms: number) => {
   if (process.env.FRAME_COST !== undefined) {
     console.log(
@@ -92,13 +80,11 @@ const report = (label: string, ms: number) => {
 describe("frame cost", () => {
   it.effect("a FrameLoop step reaches three.js without touching the renderer", () =>
     Effect.gen(function*() {
-      const { loop, threeHost } = makeHost()
-      yield* ThreeHost.mount(StepSpinners, { count: N }, threeHost).pipe(
-        Effect.provideService(FrameLoop.FrameLoop, loop)
-      )
+      const { runtime } = yield* ThreeTest.mount(StepSpinners, { count: N })
+      const { loop, threeHost } = runtime
       yield* tick
-      yield* tick
-      assert.strictEqual(loop.stats().steps, N)
+      // The steps, and Interaction's own step in `FrameLoop.Input`.
+      assert.strictEqual(loop.stats().steps, N + 1)
       const before = threeHost.stats()
       const start = performance.now()
       for (let i = 0; i < FRAMES; i++) {
@@ -115,8 +101,10 @@ describe("frame cost", () => {
 
   it.effect("an Elm message per frame re-runs the view and applies every rotation", () =>
     Effect.gen(function*() {
-      const { threeHost } = makeHost()
-      const root = yield* ThreeHost.mount(ElmSpinners, { count: N }, threeHost)
+      const { root, runtime } = yield* ThreeTest.mount(ElmSpinners, {
+        count: N
+      })
+      const { threeHost } = runtime
       yield* tick
       const before = threeHost.stats()
       const start = performance.now()

@@ -6,15 +6,10 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import * as THREE from "three"
+import * as ThreeTest from "../src/testing/ThreeTest.ts"
 import * as Three from "../src/Three.ts"
-import * as ThreeHost from "../src/ThreeHost.ts"
 
 type Step = (h: any) => any
-
-// Lets the runtime flush its microtask-scheduled renders.
-const settle = Effect.promise(() =>
-  new Promise<void>((resolve) => setTimeout(resolve, 0))
-)
 
 /** A component whose Model is the index of the step its view renders. */
 const stage = (steps: ReadonlyArray<Step>) =>
@@ -29,17 +24,8 @@ const stage = (steps: ReadonlyArray<Step>) =>
   })
 
 const setup = Effect.fnUntraced(function*(steps: ReadonlyArray<Step>) {
-  const scene = new THREE.Scene()
-  let invalidations = 0
-  const threeHost = ThreeHost.make({
-    scene,
-    catalogue: Three.core,
-    invalidate: () => {
-      invalidations++
-    }
-  })
-  const root = yield* ThreeHost.mount(stage(steps), {}, threeHost)
-  yield* settle
+  const { root, runtime, settle } = yield* ThreeTest.mount(stage(steps), {})
+  const { scene, threeHost } = runtime
   const go = (step: number) =>
     Effect.andThen(Effect.sync(() => root.send(step)), settle)
   const top = () => scene.children[0]!
@@ -51,7 +37,7 @@ const setup = Effect.fnUntraced(function*(steps: ReadonlyArray<Step>) {
     go,
     top,
     names,
-    invalidations: () => invalidations
+    invalidations: () => threeHost.stats().invalidated
   }
 })
 

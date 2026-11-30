@@ -7,8 +7,7 @@
  * also fails when no element gets it.
  *
  * ```ts
- * const { root, runtime } = yield* ThreeRuntime.mount(Scene, {}, options)
- * const play = ThreePlay.make(runtime)
+ * const { play } = yield* ThreeTest.mount(Scene, {})
  * play.click("cube-2")
  * ```
  *
@@ -18,7 +17,7 @@
 import * as THREE from "three"
 import type * as Interaction from "../Interaction.ts"
 import type * as Three from "../Three.ts"
-import type * as ThreeRuntime from "../ThreeRuntime.ts"
+import type * as ThreeHost from "../ThreeHost.ts"
 
 export interface ThreePlay {
   /** The object named `name`. */
@@ -47,7 +46,7 @@ const within = (object: THREE.Object3D, ancestor: THREE.Object3D) => {
   return false
 }
 
-export const make = (runtime: ThreeRuntime.RuntimeShape): ThreePlay => {
+export const make = (runtime: ThreeHost.RuntimeShape): ThreePlay => {
   const { interaction, scene, threeHost } = runtime
 
   const find = (name: string): THREE.Object3D => {

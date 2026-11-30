@@ -100,7 +100,7 @@ export interface InteractionShape {
 export class Interaction extends Context.Service<
   Interaction,
   InteractionShape
->()("effect-ui-three/Interaction") {}
+>()("@effect/ui-three/Interaction") {}
 
 export interface MakeOptions extends Options {
   readonly scene: THREE.Scene

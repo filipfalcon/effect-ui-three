@@ -1,20 +1,42 @@
 {
-  "name": "effect-ui-three",
+  "name": "@effect/ui-three",
   "version": "0.0.0",
   "private": true,
   "type": "module",
   "license": "MIT",
-  "description": "three.js host and vocabulary for Effect UI",
+  "description": "three.js vocabulary and host for @effect/ui",
   "repository": {
     "type": "git",
     "url": "https://github.com/filipfalcon/effect-ui-three.git"
   },
+  "tags": [
+    "typescript",
+    "ui",
+    "three",
+    "threejs",
+    "webgl",
+    "webgpu",
+    "effect"
+  ],
+  "keywords": [
+    "typescript",
+    "ui",
+    "three",
+    "threejs",
+    "webgl",
+    "webgpu",
+    "effect"
+  ],
+  "sideEffects": [],
   "packageManager": "pnpm@11.20.0",
   "exports": {
     "./package.json": "./package.json",
     ".": "./src/index.ts",
+    "./testing": "./src/testing/index.ts",
     "./*": "./src/*.ts",
-    "./index": null
+    "./internal/*": null,
+    "./index": null,
+    "./*/index": null
   },
   "scripts": {
     "dev": "vite",

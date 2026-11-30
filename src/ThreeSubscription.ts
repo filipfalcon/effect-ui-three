@@ -39,7 +39,7 @@ export const onResize = <Msg>(
   handler: View.Handler<Msg, ResizePayload>
 ): Subscription.Subscription<Msg, Viewport.Viewport> =>
   Subscription.direct<Declared, Msg, Viewport.Viewport>(
-    "effect-ui-three/resize",
+    "@effect/ui-three/resize",
     undefined,
     { handler },
     (context, { emit, enter, fail }) => {
@@ -84,7 +84,7 @@ export const onPointerMissed = <Msg>(
   handler: View.Handler<Msg, Three.PointerInfo>
 ): Subscription.Subscription<Msg, Interaction.Interaction> =>
   Subscription.direct<DeclaredMissed, Msg, Interaction.Interaction>(
-    "effect-ui-three/pointermissed",
+    "@effect/ui-three/pointermissed",
     undefined,
     { handler },
     (context, { emit, enter, fail }) =>

@@ -136,7 +136,7 @@ export interface FrameLoopShape {
 }
 
 export class FrameLoop extends Context.Service<FrameLoop, FrameLoopShape>()(
-  "effect-ui-three/FrameLoop"
+  "@effect/ui-three/FrameLoop"
 ) {}
 
 // ---------------------------------------------------------------------------

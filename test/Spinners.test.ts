@@ -2,15 +2,11 @@
  * The example scene end to end on the runtime: the scene graph, frame steps,
  * pointer input through a real raycast, new props and teardown.
  */
-import { TestAnimationFrames } from "@effect/ui/html/testing"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 import * as THREE from "three"
 import { Spinners, type SpinnersProps } from "../example/Spinners.ts"
-import * as ThreePlay from "../src/testing/ThreePlay.ts"
-import * as Three from "../src/Three.ts"
-import * as ThreeRuntime from "../src/ThreeRuntime.ts"
-import * as Viewport from "../src/Viewport.ts"
+import * as ThreeTest from "../src/testing/ThreeTest.ts"
 
 // Lets the runtime flush its microtask-scheduled renders and start mounts.
 const settle = Effect.promise(() =>
@@ -22,28 +18,20 @@ const inputSteps = 1
 
 const setup = Effect.fnUntraced(function*(props: SpinnersProps) {
   const emitted: Array<unknown> = []
-  const { root, runtime } = yield* ThreeRuntime.mount(
-    Spinners,
-    props,
-    {
-      catalogue: Three.core,
-      viewport: Viewport.make({ width: 800, height: 800 })
-    },
-    { onEmit: (event) => emitted.push(event) }
-  )
-  yield* settle
+  const { play, root, runtime } = yield* ThreeTest.mount(Spinners, props, {
+    onEmit: (event) => emitted.push(event)
+  })
   const { loop, scene, threeHost } = runtime
   const group = scene.children[0] as THREE.Group
   const cubes = () =>
     group.children.filter((child): child is THREE.Mesh =>
       child instanceof THREE.Mesh
     )
-  const play = ThreePlay.make(runtime)
   return { scene, loop, threeHost, root, emitted, group, cubes, play }
 })
 
 const run = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-  effect.pipe(Effect.scoped, Effect.provide(TestAnimationFrames.layer))
+  effect.pipe(Effect.scoped)
 
 const colorHex = (mesh: THREE.Mesh) =>
   (mesh.material as THREE.MeshStandardMaterial).color.getHexString()
@@ -163,5 +151,5 @@ describe("example scene", () => {
       yield* settle
       assert.strictEqual(scene.children.length, 0)
       assert.isFalse(loop.stats().listening)
-    }).pipe(Effect.provide(TestAnimationFrames.layer)))
+    }))
 })

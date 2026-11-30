@@ -393,16 +393,17 @@ export interface ThreeShape {
 }
 
 /**
- * The imperative side of a mounted three.js tree. It is also the marker
- * service that `Renderer.mount` requires for every three.js vocabulary.
+ * The imperative side of a mounted three.js tree, as `OpenTui.Host` is for a
+ * terminal. It is also the marker service that `Renderer.mount` requires for
+ * every three.js vocabulary.
  */
-export class Three extends Context.Service<Three, ThreeShape>()(
-  "effect-ui-three/Three"
+export class Host extends Context.Service<Host, ThreeShape>()(
+  "@effect/ui-three/Three/Host"
 ) {}
 
 declare module "@effect/ui/Command" {
   interface FrameworkServices {
-    readonly EffectUiThree: Three
+    readonly ThreeHost: Host
   }
 }
 
@@ -412,7 +413,7 @@ declare module "@effect/ui/Command" {
 
 export interface Elements<C extends Catalogue> extends View.Elements {
   readonly Tags: Tags<C, this["Msg"]>
-  readonly Host: Three
+  readonly Host: Host
 }
 
 /** The `h` of a view in a vocabulary of catalogue `C`. */

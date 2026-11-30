@@ -1,20 +1,16 @@
+/**
+ * The runtime `ThreeHost.layer` builds: the camera fitted to the viewport,
+ * frames and steps, the viewport as messages, and renderer settings.
+ */
 import { UiSchema } from "@effect/ui"
-import { TestAnimationFrames } from "@effect/ui/html/testing"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import * as THREE from "three"
 import * as FrameLoop from "../src/FrameLoop.ts"
+import * as ThreeTest from "../src/testing/ThreeTest.ts"
 import * as Three from "../src/Three.ts"
 import * as ThreeRenderer from "../src/ThreeRenderer.ts"
-import * as ThreeRuntime from "../src/ThreeRuntime.ts"
 import * as ThreeSubscription from "../src/ThreeSubscription.ts"
-import * as Viewport from "../src/Viewport.ts"
-
-const settle = Effect.promise(() =>
-  new Promise<void>((resolve) => setTimeout(resolve, 0))
-)
-
-const fire = (ms = 16) => Effect.andThen(TestAnimationFrames.fire(ms), settle)
 
 type Step = (h: Three.H<number>) => any
 
@@ -32,83 +28,73 @@ const stage = (steps: ReadonlyArray<Step>) =>
     view: (h, step) => steps[step]!(h)
   })
 
-const run = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-  effect.pipe(Effect.scoped, Effect.provide(TestAnimationFrames.layer))
-
-const options = (viewport = Viewport.make({ width: 800, height: 400 })) => ({
-  catalogue: Three.core,
-  viewport
-})
+const wide = { size: { width: 800, height: 400 } }
 
 describe("runtime", () => {
   describe("camera", () => {
     it.effect("fits the default camera to the viewport and keeps it fitted", () =>
-      run(Effect.gen(function*() {
-        const viewport = Viewport.make({ width: 800, height: 400 })
-        const { runtime } = yield* ThreeRuntime.mount(
+      Effect.gen(function*() {
+        const { runtime } = yield* ThreeTest.mount(
           stage([(h) => h.group()]),
           {},
-          options(viewport)
+          wide
         )
         const camera = () =>
           runtime.threeHost.service.camera() as THREE.PerspectiveCamera
         assert.strictEqual(camera().aspect, 2)
-        viewport.set({ width: 300, height: 300 })
+        runtime.viewport.set({ width: 300, height: 300 })
         assert.strictEqual(camera().aspect, 1)
-      })))
+      }).pipe(Effect.scoped))
 
     it.effect("fits a camera made default after the last resize", () =>
-      run(Effect.gen(function*() {
-        const { root, runtime } = yield* ThreeRuntime.mount(
+      Effect.gen(function*() {
+        const { root, runtime, settle } = yield* ThreeTest.mount(
           stage([
             (h) => h.group(),
             (h) =>
               h.group(h.perspectiveCamera.set({ name: "close" }).makeDefault())
           ]),
           {},
-          options()
+          wide
         )
-        yield* settle
         root.send(1)
         yield* settle
         const camera = runtime.threeHost.service.camera()
         assert.instanceOf(camera, THREE.PerspectiveCamera)
         assert.strictEqual(camera!.name, "close")
         assert.strictEqual((camera as THREE.PerspectiveCamera).aspect, 2)
-      })))
+      }).pipe(Effect.scoped))
   })
 
   describe("frames", () => {
     it.effect("draws when the scene changes and stops asking for frames when idle", () =>
-      run(Effect.gen(function*() {
-        const { root, runtime } = yield* ThreeRuntime.mount(
+      Effect.gen(function*() {
+        const { frame, root, runtime, settle } = yield* ThreeTest.mount(
           stage([
             (h) => h.group(h.mesh.set({ position: [0, 0, 0] })),
             (h) => h.group(h.mesh.set({ position: [1, 0, 0] }))
           ]),
-          {},
-          options()
+          {}
         )
         let draws = 0
         runtime.loop.add(() => draws++, {
           stage: FrameLoop.Render,
           invalidate: "never"
         })
-        yield* settle
-        yield* fire()
+        yield* frame()
         assert.strictEqual(draws, 1)
         assert.isFalse(runtime.loop.stats().listening)
-        yield* fire()
+        yield* frame()
         assert.strictEqual(draws, 1)
         root.send(1)
         yield* settle
         assert.isTrue(runtime.loop.stats().listening)
-        yield* fire()
+        yield* frame()
         assert.strictEqual(draws, 2)
-      })))
+      }).pipe(Effect.scoped))
 
     it.effect("runs a step every frame, reading the latest args without a re-render", () =>
-      run(Effect.gen(function*() {
+      Effect.gen(function*() {
         const Spin = FrameLoop.step(
           "Spin",
           { args: { speed: Schema.Number } },
@@ -117,27 +103,25 @@ describe("runtime", () => {
               node.rotation.y += args().speed * frame.delta
             })
         )
-        const { root, runtime } = yield* ThreeRuntime.mount(
+        const { frame, root, runtime, settle } = yield* ThreeTest.mount(
           stage([
             (h) => h.group(h.mesh.onMount(Spin({ speed: 1 }))),
             (h) => h.group(h.mesh.onMount(Spin({ speed: 3 })))
           ]),
-          {},
-          options()
+          {}
         )
-        yield* settle
         const mesh = runtime.scene.children[0]!.children[0]!
-        yield* fire(500)
+        yield* frame(500)
         assert.closeTo(mesh.rotation.y, 0.5, 1e-9)
         root.send(1)
         yield* settle
-        yield* fire(500)
+        yield* frame(500)
         assert.closeTo(mesh.rotation.y, 2, 1e-9)
         assert.strictEqual(runtime.loop.stats().steps, 1 + inputSteps)
-      })))
+      }).pipe(Effect.scoped))
 
     it.effect("fails the component whose step throws", () =>
-      run(Effect.gen(function*() {
+      Effect.gen(function*() {
         const Boom = FrameLoop.step(
           "Boom",
           { args: {} },
@@ -146,22 +130,20 @@ describe("runtime", () => {
               throw new Error("boom")
             })
         )
-        const { root, runtime } = yield* ThreeRuntime.mount(
+        const { frame, root, runtime } = yield* ThreeTest.mount(
           stage([(h) => h.group(h.mesh.onMount(Boom()))]),
-          {},
-          options()
+          {}
         )
-        yield* settle
         assert.strictEqual(root.model(), 0)
-        yield* fire()
+        yield* frame()
         assert.isUndefined(root.model())
         assert.strictEqual(runtime.loop.stats().steps, inputSteps)
-      })))
+      }).pipe(Effect.scoped))
   })
 
   describe("viewport", () => {
     it.effect("sends the size into the Model through onResize", () =>
-      run(Effect.gen(function*() {
+      Effect.gen(function*() {
         const Message = UiSchema.TaggedEnum({
           Resized: { width: Schema.Number, height: Schema.Number }
         })
@@ -183,18 +165,16 @@ describe("runtime", () => {
           ],
           view: (h) => h.group()
         })
-        const viewport = Viewport.make({ width: 800, height: 400 })
-        const { root } = yield* ThreeRuntime.mount(
+        const { root, runtime, settle } = yield* ThreeTest.mount(
           Sized,
           {},
-          options(viewport)
+          wide
         )
-        yield* settle
         assert.deepStrictEqual(root.model(), { width: 800, height: 400 })
-        viewport.set({ width: 640, height: 480 })
+        runtime.viewport.set({ width: 640, height: 480 })
         yield* settle
         assert.deepStrictEqual(root.model(), { width: 640, height: 480 })
-      })))
+      }).pipe(Effect.scoped))
   })
 })
 

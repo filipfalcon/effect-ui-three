@@ -3,14 +3,11 @@
  * coalesced moves, hover and payloads.
  */
 import { UiSchema } from "@effect/ui"
-import { TestAnimationFrames } from "@effect/ui/html/testing"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import * as ThreePlay from "../src/testing/ThreePlay.ts"
+import * as ThreeTest from "../src/testing/ThreeTest.ts"
 import * as Three from "../src/Three.ts"
-import * as ThreeRuntime from "../src/ThreeRuntime.ts"
 import * as ThreeSubscription from "../src/ThreeSubscription.ts"
-import * as Viewport from "../src/Viewport.ts"
 
 const settle = Effect.promise(() =>
   new Promise<void>((resolve) => setTimeout(resolve, 0))
@@ -46,20 +43,18 @@ const probe = (steps: ReadonlyArray<Step>) =>
   })
 
 const setup = Effect.fnUntraced(function*(steps: ReadonlyArray<Step>) {
-  const { root, runtime } = yield* ThreeRuntime.mount(probe(steps), {}, {
-    catalogue: Three.core,
-    viewport: Viewport.make({ width: 800, height: 800 })
-  })
-  yield* settle
-  const play = ThreePlay.make(runtime)
+  const { frame, play, root, runtime } = yield* ThreeTest.mount(
+    probe(steps),
+    {}
+  )
   const log = () => root.model()!.log
   const go = (step: number) =>
     Effect.andThen(Effect.sync(() => root.send(Message.Go({ step }))), settle)
-  return { root, runtime, play, log, go }
+  return { root, runtime, play, log, go, frame }
 })
 
 const run = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-  effect.pipe(Effect.scoped, Effect.provide(TestAnimationFrames.layer))
+  effect.pipe(Effect.scoped)
 
 /** A unit box named `name` at `x`, `z`, with its geometry. */
 const box = (h: any, name: string, x = 0, z = 0, scale = 1) =>
@@ -220,7 +215,7 @@ describe("interaction", () => {
   describe("moves", () => {
     it.effect("raycasts the first move of a frame at once and the latest of the rest in Input", () =>
       run(Effect.gen(function*() {
-        const { log, play } = yield* setup([
+        const { frame, log, play } = yield* setup([
           (h, saw) =>
             box(h, "pad", 0, 0, 3)
               .on(
@@ -234,14 +229,13 @@ describe("interaction", () => {
         }
         yield* settle
         assert.deepStrictEqual(log(), ["move 0"])
-        yield* TestAnimationFrames.fire(16)
-        yield* settle
+        yield* frame(16)
         assert.deepStrictEqual(log(), ["move 0", "move 0.02"])
       })))
 
     it.effect("checks hover again when an object moves away under a still pointer", () =>
       run(Effect.gen(function*() {
-        const { go, log, play } = yield* setup([
+        const { frame, go, log, play } = yield* setup([
           (h, saw) =>
             box(h, "b")
               .on("pointerenter", saw("enter"))
@@ -256,8 +250,7 @@ describe("interaction", () => {
         play.hover("b")
         yield* settle
         yield* go(1)
-        yield* TestAnimationFrames.fire(16)
-        yield* settle
+        yield* frame(16)
         assert.deepStrictEqual(log(), ["enter", "leave"])
       })))
   })

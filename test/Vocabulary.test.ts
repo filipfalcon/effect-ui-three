@@ -2,12 +2,8 @@ import { assert, describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import * as THREE from "three"
 import { All, catalogue as all } from "../src/All.ts"
+import * as ThreeTest from "../src/testing/ThreeTest.ts"
 import * as Three from "../src/Three.ts"
-import * as ThreeHost from "../src/ThreeHost.ts"
-
-const settle = Effect.promise(() =>
-  new Promise<void>((resolve) => setTimeout(resolve, 0))
-)
 
 class Spinner extends THREE.Group {
   speed = 1
@@ -28,11 +24,8 @@ describe("vocabulary", () => {
         view: (h) =>
           h.spinner.set({ speed: 3, name: "s" }).children(h.mesh(h.boxGeometry))
       })
-      const scene = new THREE.Scene()
-      const threeHost = ThreeHost.make({ scene, catalogue: Scene.catalogue })
-      yield* ThreeHost.mount(App, {}, threeHost)
-      yield* settle
-      const spinner = scene.children[0]
+      const { runtime } = yield* ThreeTest.mount(App, {}, { vocabulary: Scene })
+      const spinner = runtime.scene.children[0]
       assert.instanceOf(spinner, Spinner)
       assert.strictEqual((spinner as Spinner).speed, 3)
       assert.instanceOf(spinner!.children[0], THREE.Mesh)
