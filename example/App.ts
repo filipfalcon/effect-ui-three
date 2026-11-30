@@ -78,10 +78,10 @@ export const App = Html.component({
       ),
       h.div.class("row").children(
         h.button.on("click", AppMessage.ClickedWebGL())
-          .attr("aria-pressed", String(model.renderer === "webgl"))
+          .attr("aria-pressed", model.renderer === "webgl" ? "true" : "false")
           .children("WebGL"),
         h.button.on("click", AppMessage.ClickedWebGPU())
-          .attr("aria-pressed", String(model.renderer === "webgpu"))
+          .attr("aria-pressed", model.renderer === "webgpu" ? "true" : "false")
           .children("WebGPU"),
         h.output(
           model.backend === null

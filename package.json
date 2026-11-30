@@ -30,7 +30,7 @@
     "three": "^0.187.0"
   },
   "devDependencies": {
-    "@effect/ui": "https://pkg.pr.new/Effect-TS/ui/@effect/ui@1b89db4",
+    "@effect/ui": "https://pkg.pr.new/Effect-TS/ui/@effect/ui@6679263",
     "@effect/vitest": "^4.1.6",
     "@types/node": "^26.6.10",
     "@types/three": "^0.187.0",

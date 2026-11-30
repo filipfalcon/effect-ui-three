@@ -11,12 +11,11 @@
  * and `nextOf` answer from the logical tree; the three.js side follows it in
  * `insertBefore` and `remove`.
  *
- * **Construction.** `createElement(tag, props)` constructs with `props.args`
- * when the renderer passes the element's props, which
- * https://github.com/Effect-TS/effect/issues/11089 proposes. Until then the
- * renderer passes none: the object is built without arguments, and `args`
- * arriving through `setProp` is copied into a geometry in place. Any other
- * class needs a new `key` for new arguments.
+ * **Construction.** The renderer passes an element's props to
+ * `createElement(tag, props)`, so the object is constructed with
+ * `props.args`. A prop never rebuilds an object, as Effect UI's `Host`
+ * contract says: new `args` are copied into a geometry in place, and any
+ * other class needs a new `key` to be constructed again.
  *
  * **Props** go through the setters adapted from Threlte (MIT): `setScalar`
  * for a number, `set(...array)`, `copy` for a value of the same class,

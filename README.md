@@ -176,11 +176,14 @@ rules below are pinned by [`test/HostConformance.test.ts`](test/HostConformance.
   - Identical values are skipped, including a fresh `[x, y, z]` on every
     render.
 - **Constructor arguments.**
-  - `createElement(tag, props)` constructs with `props.args` once the renderer
-    passes props, as proposed in
+  - The renderer passes an element's props to `createElement`, so the object
+    is constructed with its `args`. An `InstancedMesh` gets its instance count
+    that way. This was added upstream in
+    [Effect-TS/ui#681](https://github.com/Effect-TS/ui/pull/681), from
     [Effect-TS/effect#11089](https://github.com/Effect-TS/effect/issues/11089).
-  - Until then, new `args` are copied into a geometry in place. Any other class
-    needs a new `key`.
+  - A prop never rebuilds an object, as Effect UI's `Host` contract says. New
+    `args` are copied into a geometry in place, and any other class needs a
+    new `key`.
 - **Attach.**
   - A material or geometry child is assigned to its parent's `material` or
     `geometry`. Any child can instead go to a path given with `.attach(path)`.
@@ -385,17 +388,13 @@ example app was also checked by hand in a browser.
      failures through `onFailure`.
    - A public `Renderer.paint` would let a mount's `paint` show the scene in
      time travel.
-2. **`createElement(tag)` gets no props.** Constructor arguments arrive after
-   the node exists. Proposed in
-   [Effect-TS/effect#11089](https://github.com/Effect-TS/effect/issues/11089).
-   The host already reads `props.args` when they're passed.
-3. **Props are compared with `!==`.** Every vector prop reaches `setProp` on
+2. **Props are compared with `!==`.** Every vector prop reaches `setProp` on
    every render, so the host dedupes them itself.
-4. **An element takes one mount.** Combining a frame step with controls or a
+3. **An element takes one mount.** Combining a frame step with controls or a
    loader on one object needs a wrapper group.
-5. **`AnimationFrames` lives under `@effect/ui/html`.** A host-neutral frame
+4. **`AnimationFrames` lives under `@effect/ui/html`.** A host-neutral frame
    source would let a three.js host run without importing the HTML module.
-6. **Mounts read later args only through a Stream.** `FrameLoop.step` keeps
+5. **Mounts read later args only through a Stream.** `FrameLoop.step` keeps
    one fiber per step to follow `changes`. A synchronous `latest()` would
    remove it.
 

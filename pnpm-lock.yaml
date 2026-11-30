@@ -9,8 +9,8 @@ importers:
   .:
     devDependencies:
       '@effect/ui':
-        specifier: https://pkg.pr.new/Effect-TS/ui/@effect/ui@1b89db4
-        version: https://pkg.pr.new/Effect-TS/ui/@effect/ui@1b89db4(effect@4.1.7)
+        specifier: https://pkg.pr.new/Effect-TS/ui/@effect/ui@6679263
+        version: https://pkg.pr.new/Effect-TS/ui/@effect/ui@6679263(effect@4.1.7)
       '@effect/vitest':
         specifier: ^4.1.6
         version: 4.1.7(effect@4.1.7)(vitest@5.1.2(@types/node@26.6.11)(happy-dom@21.0.4)(vite@8.4.0(@types/node@26.6.11)))
@@ -156,8 +156,8 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@effect/ui@https://pkg.pr.new/Effect-TS/ui/@effect/ui@1b89db4':
-    resolution: {integrity: sha512-HpNxFSE0KR1OJPRHcv/4KF2TcrkxW6c8GThRN5LbcZERwKtzebXWeCw3HP4BxfLT3gygkWdSHQld/z9gtJ0WwA==, tarball: https://pkg.pr.new/Effect-TS/ui/@effect/ui@1b89db4}
+  '@effect/ui@https://pkg.pr.new/Effect-TS/ui/@effect/ui@6679263':
+    resolution: {integrity: sha512-6me3Hc4i3BleHBD3UOKr3fdH2nZegOQ0RvxquNiNM//os0NCO3nyMDiToBWOkhgFYPpx01L5VXGqEdSbp91MaQ==, tarball: https://pkg.pr.new/Effect-TS/ui/@effect/ui@6679263}
     version: 0.0.0
     peerDependencies:
       effect: ^4.1.4
@@ -824,7 +824,7 @@ snapshots:
   '@dprint/win32-x64@0.65.0':
     optional: true
 
-  '@effect/ui@https://pkg.pr.new/Effect-TS/ui/@effect/ui@1b89db4(effect@4.1.7)':
+  '@effect/ui@https://pkg.pr.new/Effect-TS/ui/@effect/ui@6679263(effect@4.1.7)':
     dependencies:
       effect: 4.1.7
 

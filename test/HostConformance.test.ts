@@ -171,31 +171,38 @@ describe("host conformance", () => {
   })
 
   describe("constructor arguments", () => {
-    it.effect("constructs with args when the renderer passes props to createElement", () =>
-      Effect.sync(() => {
-        const threeHost = ThreeHost.make({
-          scene: new THREE.Scene(),
-          catalogue: Three.core
-        })
-        const create = threeHost.host.createElement as (
-          tag: string,
-          props?: Readonly<Record<string, unknown>>
-        ) => ThreeHost.HostNode
-        const box = create("boxGeometry", {
-          args: [2, 3, 4]
-        }) as THREE.BoxGeometry
-        assert.deepStrictEqual(box.parameters, {
-          width: 2,
-          height: 3,
-          depth: 4,
-          widthSegments: 1,
-          heightSegments: 1,
-          depthSegments: 1
-        })
-        const before = threeHost.stats().applied
-        threeHost.host.setProp(box, "args", [2, 3, 4])
-        assert.strictEqual(threeHost.stats().applied, before)
-      }))
+    it.effect("constructs with the args the renderer passes at creation", () =>
+      Effect.gen(function*() {
+        const { threeHost, top } = yield* setup([
+          (h) =>
+            h.group(
+              h.instancedMesh.set({ name: "many" }).args(
+                undefined,
+                undefined,
+                5
+              )
+                .children(h.boxGeometry.args(2, 3, 4), h.meshBasicMaterial)
+            )
+        ])
+        // An InstancedMesh sizes its instance buffer only in its constructor.
+        const mesh = top().children[0] as THREE.InstancedMesh
+        assert.strictEqual(mesh.count, 5)
+        assert.strictEqual(mesh.instanceMatrix.count, 5)
+        assert.deepStrictEqual(
+          (mesh.geometry as THREE.BoxGeometry).parameters,
+          {
+            width: 2,
+            height: 3,
+            depth: 4,
+            widthSegments: 1,
+            heightSegments: 1,
+            depthSegments: 1
+          }
+        )
+        // The args reach `setProp` again after creation and are skipped; only
+        // the mesh's name is applied.
+        assert.strictEqual(threeHost.stats().applied, 1)
+      }).pipe(Effect.scoped))
 
     it.effect("copies new args into a geometry, keeping the object", () =>
       Effect.gen(function*() {

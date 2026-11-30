@@ -322,15 +322,18 @@ export class Element<
   out Tag extends string = string,
   in out Args extends ReadonlyArray<unknown> = ReadonlyArray<unknown>
 > extends View.ContainerBuilder<Msg, R, E, Node, Tag> {
-  /** Sets several props at once, each through the `set`/`setScalar` heuristics. */
+  /**
+   * Sets several props at once, each through the `set`/`setScalar`
+   * heuristics. A typed `props`: the keys and values come from the node.
+   */
   set(props: Props<Node>): this {
-    return View.withFields(this, { props: { ...this.props, ...props } })
+    return this.props(props as Readonly<Record<string, unknown>>)
   }
 
   /**
-   * Constructor arguments. The host constructs with them once the renderer
-   * passes props to `createElement`; until then only geometries take new
-   * arguments in place, and anything else needs a new `key`.
+   * Constructor arguments, which the object is constructed with. Changing
+   * them later doesn't rebuild it: a geometry takes new arguments in place,
+   * and anything else needs a new `key`.
    */
   args(...args: Args): this {
     return this.prop("args", args)
